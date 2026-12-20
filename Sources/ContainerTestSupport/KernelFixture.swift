@@ -35,7 +35,8 @@ public struct KernelFixture {
     private let kernelsDirectory = URL(fileURLWithPath: ApplicationRoot.pathname).appendingPathComponent("kernels")
 
     private var defaultKernelSymlink: URL {
-        kernelsDirectory.appendingPathComponent("default.kernel-\(SystemPlatform.linuxArm.architecture.rawValue)")
+        // Integration tests exercise the kernel for the current host architecture.
+        kernelsDirectory.appendingPathComponent("default.kernel-\(SystemPlatform.linuxHost.architecture.rawValue)")
     }
 
     /// Copies the bytes of the currently-installed default kernel to `destination`.

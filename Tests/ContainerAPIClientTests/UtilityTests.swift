@@ -241,6 +241,7 @@ struct UtilityTests {
         #expect(ports[1].count == 100)
     }
 
+    @available(macOS 26, *)
     @Test("Aliases from the network specification land on the attachment they were declared for")
     func testAttachmentConfigurationsCarryAliases() throws {
         let networks = [
@@ -264,6 +265,7 @@ struct UtilityTests {
         #expect(attachments[1].options.aliases.isEmpty)
     }
 
+    @available(macOS 26, *)
     @Test("Aliases are carried to a later attachment")
     func testAttachmentConfigurationsCarryAliasesOnLaterNetworks() throws {
         let networks = [
@@ -336,6 +338,7 @@ struct UtilityTests {
         }
     }
 
+    @available(macOS 26, *)
     @Test("Aliases in a network specification are qualified when the attachments are built")
     func testAttachmentConfigurationsQualifyAliases() throws {
         let networks = [
