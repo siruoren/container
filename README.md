@@ -11,7 +11,24 @@ The tool consumes and produces [OCI-compatible container images](https://github.
 
 <img src="./docs/assets/landing-movie.gif" width="830" alt="Introductory movie: running a web server in a container, then opening an Ubuntu container machine that shares your home directory">
 
+## Intel Mac 分支
+
+`intel-macos-support` 分支支持在 Intel Mac 上运行原生 `linux/amd64` 容器。下文的 Apple silicon 要求和官方安装包适用于上游发行版。Intel 用户请从本分支构建，按需启用以下功能。
+
+| 目标 | 入口 |
+| --- | --- |
+| 构建并验证 Intel 运行时 | [构建说明](./BUILDING.md#intel-mac-分支) · [实机验收记录](./docs/intel-macos-plan.md) |
+| 启动本地 Web 控制台、使用终端和文件管理 | [GUI 使用说明](./gui/README.md) |
+| 使用 Docker CLI、Compose、Buildx 和标准 Engine API | [安装、目录共享、端口和兼容范围](./tools/docker/README.md) |
+| 接入 USB 设备、读取 HID 报告 | [设备操作](./gui/README.md#usb-与-hid-设备接入intel-mac实验功能) · [HID 内核构建、升级和离线恢复](./gui/usb/README.md) |
+
+**HID 需要 `6.18.56-container-usb-hid` 专用内核。** 原版 Kata 内核和早期 `6.18.56-container-usb` 都未启用 HID。升级后新建启用 USB 的容器，用 `uname -r` 核对版本。实体设备需要在控制台单独确认接入。
+
+Docker 工作区使用独立的 `container-intel` context 和数据卷。已安装用户可运行 `docker --context container-intel compose ls`。Docker 资源与原生 `container` 资源分别管理。
+
 ## Get started
+
+The instructions below cover the upstream release.
 
 ### Requirements
 

@@ -32,6 +32,12 @@ npm --prefix gui start
 - 资源行的更多操作菜单会预填目标。清理、删除等操作需确认。若使用旧版 CLI，请在清理存储卷之前核对 `container volume prune --help` 中的删除范围。
 - macOS 15 支持默认 NAT 和 DNS，自定义网络需要 macOS 26 或更高版本。查询 Pods 和服务需要本机可用的 `kubectl`。
 
+## Docker 工作区
+
+首次使用请按 [Docker 安装和项目运行说明](../tools/docker/README.md) 准备客户端、原生服务和专用引擎。在「工作台 → Docker」查看版本、API socket、容器、镜像、存储卷、网络和 Compose 项目。这里的操作仅针对 `container-intel` 引擎。要查看原生 `container` 资源，请使用「资源管理」。
+
+Compose 项目在终端启动。使用目录挂载时，请先将项目放入共享目录或按文档配置项目路径。主机已有 Docker 客户端时，可用 `docker --context container-intel compose ls` 核对 GUI 中的项目。
+
 ## USB 与 HID 设备接入（Intel Mac，实验功能）
 
 从 `6.18.56-container-usb-hid` 开始，专用内核内建 USB HID、HIDRAW、evdev 和手柄驱动。旧的 `6.18.56-container-usb` 未启用 HID。可在容器终端执行 `uname -r` 检查版本。升级后请新建勾选「启用 USB 支持」的容器。详见 [驱动表、升级与报告读取测试](usb/README.md#hid-支持与升级)。

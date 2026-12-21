@@ -1,6 +1,31 @@
 # Building the project
 
-To build the `container` project, you need:
+## Intel Mac 分支
+
+以下步骤适用于 `intel-macos-support` 分支。先确认 `uname -m` 返回 `x86_64`、`sysctl -n kern.hv_support` 返回 `1`，并在 Xcode 中选好命令行工具。已验证的机器和系统版本见 [移植记录](docs/intel-macos-plan.md)。请在有数 GiB 可用空间的卷上构建。
+
+在仓库根目录构建并安装到用户目录。这里跳过可选的 Kubernetes `cluster-shim` 构建。若需完整集群功能，请另读 [Building cluster-shim](#building-cluster-shim)。
+
+```bash
+export base="$HOME/.local/share/container-intel"
+export CONTAINER_INSTALL_ROOT="$base/install"
+export CONTAINER_APP_ROOT="$base/app"
+export CONTAINER_LOG_ROOT="$base/logs"
+export CONTAINER_CLI="$CONTAINER_INSTALL_ROOT/bin/container"
+mkdir -p "$CONTAINER_INSTALL_ROOT" "$CONTAINER_APP_ROOT" "$CONTAINER_LOG_ROOT"
+swift build -j 8 --disable-automatic-resolution
+make install SUDO= ALLOW_MISSING_CLUSTER_SHIM=true DEST_DIR="$CONTAINER_INSTALL_ROOT/"
+export PATH="$CONTAINER_INSTALL_ROOT/bin:$PATH"
+container system start --install-root "$CONTAINER_INSTALL_ROOT" --app-root "$CONTAINER_APP_ROOT" \
+  --log-root "$CONTAINER_LOG_ROOT" --enable-kernel-install --timeout 120
+container run --rm --platform linux/amd64 alpine:3.22 uname -m
+```
+
+首轮启动需下载 amd64 内核和镜像。成功时来宾返回 `x86_64`。接下来可启动 [本机控制台](gui/README.md)、安装 [Docker Engine 与 Compose](tools/docker/README.md) 或编译 [USB/HID 内核](gui/usb/README.md)。Docker 和 HID 可分别启用。
+
+## Upstream requirements
+
+To build the upstream `container` project, you need:
 
 - Mac with Apple silicon
 - macOS 26 or later
