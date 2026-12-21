@@ -1,6 +1,6 @@
 # Intel Mac 的独立 Docker 客户端
 
-从仓库根目录以普通用户运行。无需安装 Docker Desktop、OrbStack 或 Homebrew。安装器只安装客户端，Docker Engine 和 `container-intel` context 由本项目的服务管理工具准备。
+从仓库根目录以普通用户运行。无需安装 Docker Desktop、OrbStack 或 Homebrew。安装器只安装客户端。启动 Apple `container` 后执行 `node tools/docker/engine.mjs start`，让 `container-intel` context 指向本机的 `native.sock`。详见[运行说明](README.md)。
 
 ```sh
 # 如需自定义位置，在安装和启动服务前设置同一个绝对路径。

@@ -12,11 +12,12 @@ export interface DockerContainer {
 }
 
 export interface DockerStatus {
+  /** Docker API 连接状态，断开连接不影响容器运行。 */
   running: boolean
+  runtime: 'Apple container'
   context: string
   socket: string
   client?: string
-  engine?: string
   api?: string
   compose?: string
   buildx?: string

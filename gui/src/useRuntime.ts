@@ -15,13 +15,13 @@ export function useRuntime() {
   const warnings = ref<string[]>([])
   const updated = ref('')
   const refreshKey = ref(0)
-  let queued = false
+  let queued: 'all' | 'inventory' | undefined
   let timer: number
 
-  // 一次只发出一轮查询。若操作在轮询期间完成，追加一次刷新获取变更后的数据。
-  async function refresh(manual = true) {
+  // 轮询可跳过，写操作后的刷新必须排队。全局刷新同时通知工作区，优先于仅更新列表。
+  async function refresh(scope: 'all' | 'inventory' | 'poll' = 'all') {
     if (loading.value) {
-      if (manual) queued = true
+      if (scope !== 'poll' && queued !== 'all') queued = scope
       return
     }
     loading.value = true
@@ -45,23 +45,24 @@ export function useRuntime() {
       warnings.value = issues
       updated.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
       error.value = ''
-      if (manual) refreshKey.value++
+      if (scope === 'all') refreshKey.value++
     } catch (reason) {
       error.value = reason instanceof Error ? reason.message : String(reason)
     } finally {
       loading.value = false
       if (queued) {
-        queued = false
-        void refresh()
+        const next = queued
+        queued = undefined
+        void refresh(next)
       }
     }
   }
 
   function poll() {
-    if (!document.hidden) void refresh(false)
+    if (!document.hidden) void refresh('poll')
   }
   onMounted(() => {
-    void refresh(false)
+    void refresh('poll')
     timer = window.setInterval(poll, 10_000)
     document.addEventListener('visibilitychange', poll)
   })

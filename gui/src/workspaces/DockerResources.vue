@@ -8,14 +8,14 @@ import DockerCopy from './DockerCopy.vue'
 const props = defineProps<{ status: DockerStatus; disabled: boolean; composeCommand: string }>()
 const emit = defineEmits<{ operation: [operation: DockerOperation, name: string] }>()
 const tabs = {
+  projects: { name: 'Compose 项目', fields: '项目、服务或容器', columns: ['项目', '运行容器 / 总数', '服务'] },
   containers: { name: '容器', fields: '容器、镜像、项目或端口', columns: ['名称 / 镜像', '状态', '端口'] },
   images: { name: '镜像', fields: '镜像标签或 ID', columns: ['镜像标签', '镜像 ID', '大小'] },
   volumes: { name: '存储卷', fields: '卷名称或驱动', columns: ['卷名称', '驱动'] },
   networks: { name: '网络', fields: '网络名称、ID 或驱动', columns: ['网络名称', '驱动'] },
-  projects: { name: 'Compose 项目', fields: '项目、服务或容器', columns: ['项目', '运行中 / 总数', '服务'] },
 }
 type Tab = keyof typeof tabs
-const tab = ref<Tab>('containers')
+const tab = ref<Tab>('projects')
 const query = ref('')
 const project = ref('')
 const filter = ref('全部')
@@ -73,22 +73,18 @@ const listed = computed(() => {
 </script>
 
 <template>
-  <article class="panel" aria-label="Docker 资源">
-    <div class="resource-tabs" role="group" aria-label="Docker 资源类型">
+  <article class="panel" aria-label="Compose 项目与共享资源">
+    <div class="resource-tabs" role="group" aria-label="共享资源类型">
       <button v-for="(option, key) in tabs" :key="key" :aria-label="option.name" :aria-pressed="key === tab" @click="key !== tab && select(key)">
         {{ option.name }} <span>{{ key === 'projects' ? projects.length : status[key].length }}</span>
       </button>
     </div>
-    <div v-if="tab === 'projects'" class="panel-body compose">
-      <p>按容器的 Compose 项目名分组。要启动项目，请在 Mac 终端进入包含 compose.yaml 的项目目录。</p>
-      <DockerCopy v-if="composeCommand" label="启动 Compose 项目" :text="composeCommand" />
-    </div>
-    <div class="panel-head inventory-tools">
+    <div v-if="tab !== 'projects' || projects.length" class="panel-head inventory-tools">
       <label class="search-field">
         <Search :size="16" /><input v-model="query" type="search" :aria-label="`搜索${tabs[tab].name}`" :placeholder="`搜索${tabs[tab].fields}`" />
       </label>
       <button v-if="project" class="link" :aria-label="`取消项目筛选 ${project}`" @click="project = ''">项目 {{ project }}<X /></button>
-      <div v-if="tab === 'containers'" class="segmented" role="group" aria-label="Docker 容器状态">
+      <div v-if="tab === 'containers'" class="segmented" role="group" aria-label="容器状态">
         <button v-for="option in ['全部', '运行中', '未运行']" :key="option" :aria-pressed="filter === option" @click="filter = option">{{ option }}</button>
       </div>
       <small v-else>共 {{ listed.rows.length }} 项</small>
@@ -97,13 +93,14 @@ const listed = computed(() => {
       <Inbox :size="28" />
       <h3>{{ filtered ? '没有匹配的' : '暂无' }}{{ tabs[tab].name }}</h3>
       <button v-if="filtered" class="btn small" @click="select(tab)">清除筛选</button>
+      <button v-else-if="tab === 'projects' && status.containers.length" class="btn small" @click="select('containers')">查看全部容器</button>
     </div>
     <div v-else class="table-scroll">
-      <table :aria-label="`Docker ${tabs[tab].name}`">
+      <table :aria-label="tabs[tab].name">
         <thead><tr><th v-for="column in tabs[tab].columns" :key="column">{{ column }}</th><th>操作</th></tr></thead>
         <tbody v-if="listed.kind === 'containers'">
           <tr v-for="item in listed.rows" :key="item.id">
-            <td><b>{{ item.name }}</b><small class="mono" :title="item.id">{{ shortId(item.id) }} · {{ item.image }}</small>
+            <td><b>{{ item.name }}</b><small class="mono"><span v-if="item.id !== item.name" :title="item.id">{{ shortId(item.id) }} · </span>{{ item.image }}</small>
               <small v-if="item.project">{{ item.project }}<template v-if="item.service"> / {{ item.service }}</template></small>
             </td>
             <td data-label="状态">
@@ -136,9 +133,9 @@ const listed = computed(() => {
         </tbody>
         <tbody v-else-if="listed.kind === 'networks'">
           <tr v-for="item in listed.rows" :key="item.id">
-            <td><b>{{ item.name }}</b><small class="mono" :title="item.id">{{ shortId(item.id) }}</small></td>
+            <td><b>{{ item.name }}</b><small v-if="item.id !== item.name" class="mono" :title="item.id">{{ shortId(item.id) }}</small></td>
             <td data-label="驱动" class="mono">{{ item.driver }}</td>
-            <td><small v-if="['bridge', 'host', 'none'].includes(item.name)">内置网络</small>
+            <td><small v-if="item.name === 'default'">内置网络</small>
               <button v-else class="btn icon ghost destructive" :disabled="disabled" :aria-label="`删除网络 ${item.name}`" title="删除网络" @click="emit('operation', { action: 'networkDelete', id: item.id }, item.name)"><Trash2 /></button>
             </td>
           </tr>
@@ -146,12 +143,16 @@ const listed = computed(() => {
         <tbody v-else>
           <tr v-for="item in listed.rows" :key="item.name">
             <td><b>{{ item.name }}</b></td>
-            <td data-label="运行中 / 总数"><span class="badge" :class="{ good: item.running === item.members.length }">{{ item.running }} / {{ item.members.length }}</span></td>
+            <td data-label="运行容器 / 总数"><span class="badge" :class="{ good: item.running === item.members.length }">{{ item.running }} / {{ item.members.length }}</span></td>
             <td data-label="服务">{{ item.services || '—' }}</td>
             <td><button class="btn small" @click="select('containers', item.name)">查看容器</button></td>
           </tr>
         </tbody>
       </table>
+    </div>
+    <div v-if="tab === 'projects' && composeCommand" class="panel-body compose">
+      <p>在 Mac 终端进入包含 compose.yaml 的目录，启动后这里会按项目名自动归组。</p>
+      <DockerCopy label="启动 Compose 项目" :text="composeCommand" />
     </div>
   </article>
 </template>
@@ -162,7 +163,7 @@ const listed = computed(() => {
 .resource-tabs button:hover { background: var(--soft); }
 .resource-tabs [aria-pressed='true'] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .resource-tabs span { font: 12px var(--mono); }
-.compose { padding-bottom: 0; font-size: 13px; }
+.compose { border-top: 1px solid var(--line); font-size: 13px; }
 .compose p { margin-bottom: 6px; color: var(--muted); }
 .inventory-tools .link { overflow-wrap: anywhere; }
 .empty { border-top: 1px solid var(--line); }

@@ -1,78 +1,74 @@
 # Intel Mac 上的 Docker 工具
 
-本分支在 Intel `container` 运行时中启动专用 Linux 虚拟机，运行固定镜像摘要的 Docker Engine。CLI、Compose、Buildx、开发工具和本机控制台都可以通过同一个 Unix socket 访问它。Docker 和原生 `container` 各自管理容器、镜像、卷和网络。
+官方 Docker CLI、Compose、Buildx 和本机控制台共用 Apple `container` 的原生资源。`container-intel` 指向当前用户的 Unix socket。`engine.mjs` 接收 Docker HTTP 请求，按操作调用已有的 `container` CLI。Buildx 通过 `buildctl dial-stdio` 连接 Apple 构建器里的 BuildKit。整个流程无需启动 `dockerd`。
 
-## 首次安装
+## 安装和启动
 
-先按 [Intel 构建说明](../../BUILDING.md#intel-mac-分支) 安装并启动原生服务。需要 Node.js 22 或更新版本，运行 GUI 时推荐 Node.js 24。以下命令从仓库根目录执行。
+先按 [Intel 构建说明](../../BUILDING.md#intel-mac-分支) 准备原生运行时。需要 Node.js 22.2 或更高版本。若要用交互终端，先按 [GUI 说明](../../gui/README.md) 安装依赖，安装脚本会带上 `node-pty`。以下命令在仓库根目录执行。
 
-```bash
+```sh
 base="$HOME/.local/share/container-intel"
 export CONTAINER_INSTALL_ROOT="$base/install"
-export CONTAINER_CLI="$CONTAINER_INSTALL_ROOT/bin/container"
 export CONTAINER_APP_ROOT="$base/app"
+export CONTAINER_LOG_ROOT="$base/logs"
+export CONTAINER_CLI="$base/install/bin/container"
 export CONTAINER_DOCKER_ROOT="$base/docker"
 "$CONTAINER_CLI" system status
 tools/docker/install-client.sh
 tools/docker/install-plugins.sh
 node tools/docker/engine.mjs start
-export PATH="$CONTAINER_DOCKER_ROOT/client/bin:$CONTAINER_INSTALL_ROOT/bin:$PATH"
+export PATH="$base/docker/client/bin:$base/install/bin:$PATH"
 ```
 
-安装器在私有目录安装 Docker CLI、Compose、Buildx 和本项目提供的 `desktop` 插件。`install-plugins.sh` 安装 `container docker`、`container compose` 和 `container buildx`。如果只更新本项目的插件逻辑，运行 `tools/docker/install-desktop.sh` 和 `tools/docker/install-plugins.sh` 即可。
+`install-client.sh` 下载并校验官方客户端及插件。已有客户端只更新项目脚本时可用 `tools/docker/install-desktop.sh`。签名情况和版本见 [客户端说明](client.md)。`install-plugins.sh` 提供 `container docker`、`container compose` 和 `container buildx` 三个入口，参数交给官方工具解析。
 
-首次启动会在私有客户端中创建并选中 `container-intel`。如果启动时 PATH 中有另一套 Docker CLI，启动程序也会在其配置里注册同名 context，保留原默认选择。同名 context 指向其他 socket 时会报错并保留原配置。已有用户只需设置上面的 PATH 或直接执行 `docker --context container-intel ps`。
-
-**签名与校验**　安装器按锁定的 SHA-256 校验下载。在本机，CLI 未签名，Compose 的 ad-hoc 签名未通过 `codesign --verify`，Buildx 校验通过。要求有效签名的 Mac 可能拒绝启动这些程序。发布地址和校验依据见 [客户端安装说明](client.md)。
+项目私有客户端默认使用 `container-intel`。使用 Mac 已有的 `docker` 时可以在单条命令中加 `--context container-intel`，也可以仅在当前终端运行 `export DOCKER_CONTEXT=container-intel`。系统默认上下文保持原样。自定义 `CONTAINER_DOCKER_ROOT` 时只注册私有客户端。第三方 SDK 可以使用 `DOCKER_HOST=unix://$CONTAINER_DOCKER_ROOT/native.sock`。该 socket 允许创建容器和挂载 Mac 路径，只授予可信的本地程序访问权限。
 
 ## 运行项目
 
-```bash
-docker --context container-intel version
-docker --context container-intel run --rm hello-world
-docker --context container-intel buildx inspect
-# 进入含 compose.yaml 的项目目录后执行
-docker --context container-intel compose up -d --wait
+```sh
+docker --context container-intel ps -a
+container list -a
+docker --context container-intel compose up -d
 docker --context container-intel compose ps
-docker --context container-intel compose logs --tail 100
+docker --context container-intel compose logs
 docker --context container-intel compose down
 ```
 
-也可以通过原生 CLI 执行 `container compose up -d`、`container buildx build --load .` 或 `container docker ps`。私有客户端的 `docker-compose` 入口调用同一版本的 Compose。外部 SDK 可将 `DOCKER_HOST` 设为 `unix://$HOME/.local/share/container-intel/docker/engine.sock`。若客户端已有 `DOCKER_CONTEXT`，先在当前 shell 取消该变量，或在命令行明确使用 `--context`。
+在含 `compose.yaml` 的目录中执行项目命令，或通过 `-f` 指定文件。`container compose up -d` 使用同一入口。卷默认保留，明确需要清理项目数据时才用 `down -v`。绑定挂载直接使用 Mac 上已有的绝对路径。只需本机访问的端口建议显式指定 `127.0.0.1`。
 
-## 目录、端口与持久化
+- 容器 ID 沿用原生名称。`container list -a`、`docker ps -a` 和 GUI 都能看到同一容器。`docker ps` 默认只显示运行中容器。机器和集群内部实例遵循原生列表的过滤规则。
+- 镜像来自原生 OCI 仓库。按摘要合并同一镜像的多个引用，CLI 可能按标签展开多行。卷和网络使用原生命令创建，保留 Compose 项目和服务标签。
+- 项目网络依赖 macOS 26 的自定义网络能力。每个网络使用独立的 DNS 搜索域。对普通 Compose 自定义网络还会生成只读的来宾 `/etc/hosts`，根据同网服务的实际地址在 API 启停时更新，避免宿主机代理改写服务名。用户已有 hosts 挂载优先。直接在 API 外变更网络时，挂载记录可能要等下一次 API 启停才更新。不会更改 Mac DNS。
+- `node tools/docker/engine.mjs status` 查看连接。`stop` 仅关闭连接服务，原生容器仍在运行。进行中的终端、构建和健康探测会中断。重新执行 `start` 后恢复访问。私有客户端支持 `docker desktop status`、`start`、`stop`、`restart` 和 `logs`。
 
-- 默认仅共享 `$CONTAINER_DOCKER_ROOT/shared`，在虚拟机中保持相同的绝对路径。Compose 相对路径以项目目录解析，使用 bind mount、配置文件或文件型 secret 的项目应放在共享目录内，或显式共享项目目录。Dockerfile 的普通构建上下文由客户端上传。
-- 首次启动时可指定 `node tools/docker/engine.mjs start "$HOME/Projects/demo"`。若引擎已创建，在确认可以中断其服务后执行以下命令。`reconfigure` 会删除并重建已停止的外层虚拟机容器，请一次传入全部需要共享的项目目录。引擎数据卷会保留。只共享你允许 Docker 工作负载读写的目录。
+## 构建和复验
 
-```bash
-node tools/docker/engine.mjs stop
-node tools/docker/engine.mjs reconfigure "$HOME/Projects/demo"
+先执行 `container builder status`，构建器未运行时用 `container builder start` 启动。在 Dockerfile 目录执行以下命令。
+
+```sh
+docker --context container-intel buildx inspect
+docker --context container-intel buildx build --load -t localhost/demo:dev .
+container image inspect localhost/demo:dev
 ```
 
-- 镜像、内层容器、构建缓存和 Docker 卷保存在原生卷 `container-intel-docker-data` 的 `/var/lib/docker`。默认稀疏卷上限为 64 GiB，实际可写空间受宿主剩余容量限制。删除该原生卷会丢失这些数据。创建或重配置时可通过 `CONTAINER_DOCKER_CPUS`、`CONTAINER_DOCKER_MEMORY` 调整默认的 4 核与 4 GiB。
-- 本机转发器每秒同步 Docker 发布的 TCP 和 UDP 端口。默认在 Mac 回环地址监听，端口冲突会记入 `$CONTAINER_DOCKER_ROOT/network.log` 并重试。`CONTAINER_DOCKER_BIND=all` 可让原本发布到所有接口的端口也在 Mac 全接口监听。此选项可能把服务暴露到局域网，修改后需停止并启动引擎。显式回环发布仍只转发到回环。
-- `host.docker.internal` 和 `gateway.docker.internal` 解析至 vmnet 网关。目标 Mac 服务须能通过该网关访问。DNS 转发使用宿主首个 IPv4 解析器，未覆盖所有 VPN 分域解析和 TCP DNS 情形。macOS 开启本机回环 HTTPS 代理时，引擎会通过限定来源的转发器访问该代理。代理配置发生变化后可停止并重配置，`CONTAINER_DOCKER_PROXY=off` 可禁用自动检测。
-- 专用虚拟机需要 Linux 容器能力和可写的内核参数，以运行嵌套容器及其网络。引擎 socket 只供本机用户访问。能访问它的程序可管理所有内层资源并读写已共享目录，请勿公开该 socket。
+`--load` 的输出由 BuildKit 以 OCI 格式写入 `container image load`。导入失败会让构建报错。构建缓存由原生构建器维护。BuildKit 拉取基础镜像的网络条件和原生运行时本地镜像缓存是两个因素，离线测试使用 `FROM scratch`。
 
-## 管理与验收
+在仓库根目录执行下列测试。实机测试要求当前用户运行原生服务和构建器，原生镜像库有 `alpine:3.20` 与 `busybox:1.37.0-musl`，且能创建自定义网络。脚本先校验项目上下文和 socket，再用随机名称创建、验证和清理自己的资源。
 
-私有 CLI 支持 `docker desktop start`、`stop`、`restart`、`status`、`status --format json`、`version` 和 `logs`。这是本项目提供的本地管理插件。GUI 的「工作台 → Docker」展示引擎、API、插件版本和 Compose 项目，支持查看容器日志、启停和清理资源。项目的创建和销毁通过 Compose CLI 执行。原生运行时重启后，执行 `node tools/docker/engine.mjs start` 可恢复引擎及端口转发。
-
-```bash
-node tools/docker/engine.mjs status
+```sh
 node --test tools/docker/*.test.mjs
-docker --context container-intel pull alpine:3.22
-node tools/docker/acceptance.mjs container-intel "$CONTAINER_DOCKER_ROOT/shared"
+node tools/docker/acceptance.mjs
 ```
 
-集成测试会创建临时 Compose 项目并清理它自己的资源。离线时，若已保存 USB 构建所用的 Alpine 归档，可用 `docker --context container-intel load -i "$HOME/.local/share/container-intel/usb/alpine-amd64.oci.tar"` 替代上面的拉取步骤。
+## 兼容范围
 
-| 已验证范围 | 结果 |
-| --- | --- |
-| Engine 和独立 CLI | 29.10.2，API 1.57，完成拉取、加载、运行、检查和重启恢复 |
-| Compose 5.8.1 | 双服务、健康检查、服务 DNS、环境变量、日志、exec、挂载和命名卷跨重建持久化 |
-| Buildx 0.39.1 与 BuildKit 0.35.2 | `docker` 驱动在 amd64 上离线构建并 `--load` |
-| 网络与资源限制 | 动态回环 HTTP、TCP/UDP 转发、端口冲突恢复、CPU 和内存限额 |
+当前实现覆盖 Docker API 1.47 的部分端点。实测包含容器创建和生命周期、前台退出码、日志、exec、镜像拉取和构建、Compose 双服务的健康依赖、服务名互访、具名卷和端口。API 版本用于协商。仅能连接并不能保证任意 Docker SDK 或 Compose 文件的全部操作均可用。
 
-本分支尚未实现 Docker Desktop 的 Extensions、Scout、账户与凭据助手管理、Desktop Kubernetes 设置或完整桌面应用集成。原生集群功能独立于 Docker Engine。当前验证仅覆盖 Intel amd64，未验证跨架构模拟、全部第三方插件或全部 Desktop 专有接口。
+- 自定义网络必须在创建容器时指定。暂未提供运行时 `network connect`、`disconnect`、重命名、Swarm、特权模式、自动重启策略或小数 CPU 配额。需要重命名的 Compose 配置变更可能无法原地重建。
+- 原生日志合并 stdout 与 stderr，缺少逐行时间戳。`events` 对监听期间的容器状态采样，可能遗漏短暂状态，不提供历史回放。原生快照没有持久化全部退出码。前台进程直接传递 CLI 退出码，脱离终端的历史退出码可能不可用。
+- 健康探测由 API 进程在运行中的容器内执行。仅在原生服务和 API 都工作时使用 `service_healthy`。镜像拉取使用 `container` 的仓库配置。请先在原生客户端配置需要认证的仓库。
+
+## 已有独立引擎数据
+
+之前的实现把 `container-intel` 接到了独立引擎。启动程序只会更新能够通过描述和 `engine.sock` 路径确认的项目上下文，并把原访问地址保留为 `container-intel-dind`。不会把旧卷中的镜像混入原生列表，也不会自动删除旧容器或卷。旧引擎停止后，原生 `list -a` 仍能看到这个已停止的容器。确需取回旧数据时，可按 `io.container.intel.docker=engine` 标签及 `/var/lib/docker` 挂载核对原容器，用 `container start` 启动它后通过归档上下文读取。旧端口和代理转发器不再随本项目启动。

@@ -225,7 +225,7 @@ async function submit() {
           @remove="target => { if (inventory) dialog = { type: 'remove', view: inventory, target } }" @completed="completed" @failed="failure = $event" />
         <template v-else>
           <header class="page-title"><h1>{{ page.name }}</h1></header>
-          <DockerWorkspace v-if="current === 'docker'" :refresh-key="refreshKey" />
+          <DockerWorkspace v-if="current === 'docker'" :refresh-key="refreshKey" @changed="refresh('inventory')" />
           <ResourceWorkspace v-else :key="current" :view="current" :overview="overview" :custom-networks="customNetworks" :refresh-key="refreshKey" @operation="operation" />
         </template>
       </main>
