@@ -14,7 +14,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken()}` },
   })
   const payload = await response.json() as T & { error?: string }
-  if (!response.ok) throw new Error(payload.error ?? `Request failed with ${response.status}`)
+  if (!response.ok) throw new Error(payload.error || `请求失败（HTTP ${response.status}）`)
   return payload
 }
 

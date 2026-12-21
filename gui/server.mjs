@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { executeOperation, macOSMajorVersion, runCLI } from './control.mjs'
+import { executeOperation, macOSMajorVersion, offlineStatus, runCLI } from './control.mjs'
 import { attachTerminal } from './terminal.mjs'
 import { hasSession, sessionURL } from './session.mjs'
 
@@ -193,8 +193,9 @@ function normalizeOverview(item) {
 
 /** 查询并转换一个 GUI 资源端点。 */
 async function queryResource(pathname) {
-  const payload = await runCLI(queryArgs(pathname), true)
-  if (pathname === '/api/overview') return normalizeOverview(payload)
+  const query = runCLI(queryArgs(pathname), true)
+  if (pathname === '/api/overview') return normalizeOverview(await query.catch(offlineStatus))
+  const payload = await query
   if (pathname === '/api/containers') return payload.map(normalizeContainer)
   if (pathname === '/api/images') return payload.map(normalizeImage)
   if (pathname === '/api/volumes') return payload.map(normalizeVolume)
@@ -461,7 +462,7 @@ async function handleRequest(request, response) {
     }
     throw new Error('route not found')
   } catch (error) {
-    sendJSON(response, 400, { error: cleanOutput(error.stderr?.trim() || error.message || String(error)) })
+    sendJSON(response, 400, { error: cleanOutput(error.stderr) || cleanOutput(error.message) || '操作失败，请检查本机服务状态' })
   }
 }
 

@@ -29,6 +29,19 @@ export function runCLI(args, json = false) {
   return run(containerCLI, args, json)
 }
 
+/** SystemStatus.swift 在服务未注册或未运行时输出有效 JSON 并以 1 退出。 */
+export function offlineStatus(error) {
+  if (error.code !== 1 || !error.stdout) throw error
+  let status
+  try {
+    status = JSON.parse(error.stdout)?.status
+  } catch {
+    throw error
+  }
+  if (status !== 'unregistered' && status !== 'not running') throw error
+  return { status }
+}
+
 /** 校验可作为命令参数传递的字段。 */
 function checkedValue(field, value) {
   if (typeof value !== 'string' || value.length > 4096 || /^[\s-]/.test(value) || /[\u0000-\u001f]/.test(value)) {
