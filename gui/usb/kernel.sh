@@ -19,7 +19,8 @@ if ! cmp -s /out/locked.config .config; then
   printf '%s\n' 'Kconfig drift. Check the source, image and toolchain against lock/.' >&2
   exit 1
 fi
-for option in USB_SUPPORT USB USBIP_CORE USBIP_VHCI_HCD DEVTMPFS SYSFS UNIX VIRTIO_FS; do
+for option in USB_SUPPORT USB USBIP_CORE USBIP_VHCI_HCD DEVTMPFS SYSFS UNIX VIRTIO_FS \
+  HID_SUPPORT HID HID_GENERIC USB_HID HIDRAW INPUT INPUT_EVDEV INPUT_JOYDEV JOYSTICK_XPAD; do
   grep -qx "CONFIG_${option}=y" .config || { printf 'Missing built-in CONFIG_%s\n' "$option" >&2; exit 1; }
 done
 if [ "${VERIFY_ONLY:-0}" = 1 ]; then exit 0; fi

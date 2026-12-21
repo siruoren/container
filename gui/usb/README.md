@@ -1,4 +1,20 @@
-# Intel USB 内核构建与恢复
+# Intel USB 与 HID 内核构建及恢复
+
+## HID 支持与升级
+
+勾选 GUI 的「启用 USB 支持」后，新容器使用 `6.18.56-container-usb-hid` 内核。旧版 `6.18.56-container-usb` 关闭了 `CONFIG_HID_SUPPORT` 和 `CONFIG_INPUT_EVDEV`。旧版仍能枚举 USB 设备，但不会为 HID 设备提供 `/dev/hidraw*` 或相应的输入事件节点。两个版本都关闭了动态内核模块，安装 `usbutils` 或执行 `modprobe` 无法给旧内核补上驱动。
+
+| 能力 | 新内核内建配置 | 验证方法 |
+| --- | --- | --- |
+| USB 虚拟主控 | `USBIP_CORE`、`USBIP_VHCI_HCD` | 助手 `--probe` 检查可用端口 |
+| USB HID 和通用驱动 | `HID_SUPPORT`、`HID`、`USB_HID`、`HID_GENERIC` | 检查 `usbhid` 与 `hid-generic` 绑定 |
+| 原始 HID 报告 | `HIDRAW` | 从对应 `/dev/hidrawN` 读取报告 |
+| Linux 输入与手柄 | `INPUT_EVDEV`、`INPUT_JOYDEV`、`JOYSTICK_XPAD` | 检查 `/dev/input/eventN` 中解析出的轴值 |
+| 串口 | `USB_ACM`、`USB_SERIAL`、CH341、CP210x、FTDI、PL2303 | 具体设备仍需实测 |
+
+首次构建遗漏了 HID 总开关。现在 `kernel.sh` 在 `make olddefconfig` 后逐项检查 HID 和输入驱动，缺项立即失败。升级时先断开 USB，执行下方构建命令，再新建启用 USB 的容器。运行中的旧虚拟机不会热切换内核。保留旧容器及卷，确认新容器可用后再迁移数据。
+
+实测用合成 USB 手柄通过真实 Linux VHCI 枚举并读取了同一份报告的 HIDRAW 原始字节和 evdev 事件。未独占实体键鼠、手柄或手机，具体设备的兼容性需要单独验证。请勿接管 Mac 正在使用的输入设备。
 
 在已安装并启动 Intel 版 `container` 的 Mac 上，从仓库根目录运行下列命令。宿主机需要 Xcode 命令行工具、Node.js 和 npm。默认输出目录为 `~/.local/share/container-intel/usb`。可以单独设置 `CONTAINER_USB_ROOT`，启动 GUI 时需沿用同一目录。
 
@@ -12,7 +28,7 @@
 | vminit | `ghcr.io/soylent-io/containerization/vminit:0.60.1-multiarch.9`，amd64 清单 `sha256:1ebe96e6610f9146d8d3f4e9bf88f7db988b2546053642d3550362aec7f467c1` |
 | 构建镜像 | Alpine 3.22.8，amd64 清单 `sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63` |
 | 工具链 | GCC 14.2.0、GNU ld 2.44、GNU Make 4.4.1。完整 APK 版本与校验值见 `lock/packages.sha256` |
-| USB 来宾 | Linux 6.18.56-container-usb，实测配置为 `lock/linux-amd64.config`，内建 `USBIP_CORE`、`USBIP_VHCI_HCD` 和串口驱动 |
+| USB 来宾 | Linux 6.18.56-container-usb-hid，实测配置为 [lock/linux-amd64.config](lock/linux-amd64.config) |
 
 `lock/artifacts.sha256` 记录首次验收的源码、镜像归档、基础内核、USB 内核和两端助手。OCI 归档文件本身的摘要会受打包方式影响，构建脚本检查其中的 amd64 清单摘要。`kernel.sh` 固定源目录、内核构建主机名、用户、版本号和时间戳。已核对 `olddefconfig` 和运行中 `/proc/config.gz` 解压后的文件完全一致。尚未验证第二次完整编译的 `bzImage` 是否逐字节一致。
 
@@ -25,15 +41,15 @@ export CONTAINER_USB_ROOT="$HOME/.local/share/container-intel/usb"
 REBUILD_KERNEL=1 npm --prefix gui run build:usb
 ```
 
-脚本在 macOS 上核验源码和全部 APK，按需下载缺失文件。Linux 端仅从锁定的软件包集合安装，使用 Alpine 自带的签名校验，不依赖可变的最新软件索引。第一次构建需要数 GiB 磁盘空间和一段编译时间，默认使用 6 核与 8 GiB 来宾内存，`USB_BUILD_CPUS` 可调整核数。若已有内核且未指定 `REBUILD_KERNEL=1`，只重建两个助手。已连接 USB 设备时先断开，再替换产物。
+脚本在 macOS 上核验源码和全部 APK，按需下载缺失文件。Linux 端仅从锁定的软件包集合安装，使用 Alpine 自带的签名校验，不依赖可变的最新软件索引。第一次构建需要数 GiB 磁盘空间和一段编译时间，默认使用 6 核与 8 GiB 来宾内存，`USB_BUILD_CPUS` 可调整核数。仅当已存在内核且 `kernel.config` 与当前锁定配置相同、未指定 `REBUILD_KERNEL=1` 时，才跳过内核编译。已连接 USB 设备时先断开，再替换产物。
 
 ## 离线恢复
 
-本地离线包名为 `container-usb-amd64-6.18.56.tar`。在保留了首轮验收产物和两个 OCI 归档的构建机上，`sh gui/usb/archive.sh` 按清单复核并打包到 `CONTAINER_USB_ROOT` 的上一级目录，拒绝覆盖已有备份。在新的空目录解包，它包含编译输入、已验证的构建产物及 `recipe/` 下的构建脚本和源码。归档独立保存在系统卷，Git 只跟踪源码、配置、校验清单和说明。使用前检查归档旁的 SHA-256 文件，避免覆盖现有环境。
+本地离线包名为 `container-usb-hid-amd64-6.18.56.tar`。在保留了首轮验收产物和两个 OCI 归档的构建机上，`sh gui/usb/archive.sh` 按清单复核并打包到 `CONTAINER_USB_ROOT` 的上一级目录，拒绝覆盖已有备份。在新的空目录解包，它包含编译输入、已验证的构建产物及 `recipe/` 下的构建脚本和源码。归档独立保存在系统卷，Git 只跟踪源码、配置、校验清单和说明。使用前检查归档旁的 SHA-256 文件，避免覆盖现有环境。
 
 ```bash
 base="$HOME/.local/share/container-intel"
-archive=container-usb-amd64-6.18.56.tar
+archive=container-usb-hid-amd64-6.18.56.tar
 (cd "$base" && shasum -a 256 -c "$archive.sha256")
 export CONTAINER_USB_ROOT="$(mktemp -d "$base/usb-restore-XXXXXXXX")"
 tar -xf "$base/$archive" -C "$CONTAINER_USB_ROOT"
@@ -55,12 +71,14 @@ OFFLINE=1 REBUILD_KERNEL=1 sh "$CONTAINER_USB_ROOT/recipe/build.sh"
 
 ## 不占用实体 USB 设备的验证
 
-从 GUI 创建启用了 USB 的 Alpine 容器，取名 `usb-test`，命令可填 `sleep 86400`。在仓库根目录执行以下检查。
+从 GUI 新建启用 USB 的 Alpine 容器，取名 `hid-test`，命令可填 `sleep 86400`。在仓库根目录执行以下检查。没有设备连接时不出现 `hidraw` 节点是正常现象。测试会临时接入合成设备，并在结束后断开。
 
 ```bash
-"$CONTAINER_CLI" exec usb-test /run/container-usb/usb-guest --probe
-"$CONTAINER_CLI" exec usb-test sh -c 'zcat /proc/config.gz' | cmp - gui/usb/lock/linux-amd64.config
-TEST_USB_CONTAINER=usb-test node --test gui/tests/usb-bridge.test.mjs
+export CONTAINER_CLI="${CONTAINER_CLI:-container}"
+"$CONTAINER_CLI" exec hid-test uname -r
+"$CONTAINER_CLI" exec hid-test /run/container-usb/usb-guest --probe
+"$CONTAINER_CLI" exec hid-test sh -c 'zcat /proc/config.gz' | cmp - gui/usb/lock/linux-amd64.config
+TEST_USB_CONTAINER=hid-test TEST_HID_CONTAINER=hid-test node --test gui/tests/usb-bridge.test.mjs
 ```
 
 测试通过非 TTY 的 `exec` 通道向真实的来宾 VHCI 控制器发送合成 USB 设备描述符，核对配置、VID/PID 和断开后的状态。真实设备的管理员授权、驱动占用、控制和数据传输需要另外实测。不要在其他任务仍在使用设备时强行接管。

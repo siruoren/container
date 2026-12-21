@@ -1,12 +1,13 @@
 import {
   Activity, Box, Boxes, Cpu, Database, Hammer, HardDrive, Layers, LayoutDashboard,
-  Monitor, Network, SquareTerminal, Waypoints,
+  Monitor, Network, PanelsTopLeft, SquareTerminal, Waypoints,
 } from '@lucide/vue'
 
 export const groups = [
   { name: '工作台', items: [
     { id: 'overview', name: '概览', icon: LayoutDashboard },
     { id: 'activity', name: '活动监视', icon: Activity },
+    { id: 'docker', name: 'Docker', icon: PanelsTopLeft },
   ] },
   { name: '资源管理', items: [
     { id: 'containers', name: '容器', icon: Box },

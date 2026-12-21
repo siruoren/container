@@ -8,6 +8,7 @@ import { executeOperation, macOSMajorVersion, offlineStatus, runCLI } from './co
 import { attachTerminal } from './terminal.mjs'
 import { hasSession, sessionURL } from './session.mjs'
 import { updateUsb, usbRunArguments, usbStatus } from './usb.mjs'
+import { engineStatus, operation as dockerOperation } from '../tools/docker/engine.mjs'
 
 const port = Number(process.env.CONTAINER_GUI_PORT ?? 4173)
 const appRoot = process.env.CONTAINER_APP_ROOT ?? ''
@@ -359,6 +360,10 @@ async function handleRequest(request, response) {
       return
     }
 
+    if (request.method === 'GET' && url.pathname === '/api/docker') {
+      sendJSON(response, 200, await engineStatus())
+      return
+    }
     if (request.method === 'GET' && url.pathname === '/api/usb') {
       sendJSON(response, 200, await usbStatus())
       return
@@ -380,6 +385,10 @@ async function handleRequest(request, response) {
     const body = await readBody(request)
     if (request.method !== 'POST') throw new Error('method not allowed')
 
+    if (url.pathname === '/api/docker') {
+      sendJSON(response, 200, { result: await dockerOperation(body) })
+      return
+    }
     if (url.pathname === '/api/usb/attach' || url.pathname === '/api/usb/detach') {
       sendJSON(response, 200, await updateUsb(url.pathname.split('/').at(-1), body))
       return

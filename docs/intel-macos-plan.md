@@ -41,6 +41,11 @@
 - GUI 增加接入、断开和运行容器时启用 USB 的操作，移除重复的 sysctl 原始值。13 项 Chrome 模拟接口测试通过。
 - [构建与离线恢复](../gui/usb/README.md) 固定了配置、镜像和包版本。已从独立离线包解压并校验输入，在无网络安装模式下编译两个助手、执行自测并核对 `olddefconfig`。尚未重复完整编译验证内核二进制一致性。
 
+## HID 内核升级
+
+- `6.18.56-container-usb` 可以枚举 USB，未启用 HID。已构建并启动 `6.18.56-container-usb-hid`。新增 `HID_SUPPORT`、`USB_HID`、`HID_GENERIC`、`HIDRAW`、`INPUT_EVDEV`、`INPUT_JOYDEV` 和手柄驱动的构建检查。
+- `hid-test` 的 `/proc/config.gz` 解压后与锁定配置逐字节一致。通过真实 VHCI 接入合成 USB 手柄，验证驱动绑定、原始 HID 报告、解析后的输入事件及分离。未占用实体 USB 设备。参见 [HID 升级与验证](../gui/usb/README.md#hid-支持与升级)。
+
 ## 验收
 
 使用独立数据目录执行 `container system start`，用 `container run --rm --platform linux/amd64 alpine uname -m` 验证来宾输出 `x86_64`。随后验证默认联网、主机访问容器发布端口，以及 `container system stop` 和再次启动。每个里程碑通过后更新此文件并提交变更。

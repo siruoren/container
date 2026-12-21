@@ -32,7 +32,9 @@ npm --prefix gui start
 - 资源行的更多操作菜单会预填目标。清理、删除等操作需确认。若使用旧版 CLI，请在清理存储卷之前核对 `container volume prune --help` 中的删除范围。
 - macOS 15 支持默认 NAT 和 DNS，自定义网络需要 macOS 26 或更高版本。查询 Pods 和服务需要本机可用的 `kubectl`。
 
-## USB 设备接入（Intel Mac，实验功能）
+## USB 与 HID 设备接入（Intel Mac，实验功能）
+
+从 `6.18.56-container-usb-hid` 开始，专用内核内建 USB HID、HIDRAW、evdev 和手柄驱动。旧的 `6.18.56-container-usb` 未启用 HID。可在容器终端执行 `uname -r` 检查版本。升级后请新建勾选「启用 USB 支持」的容器。详见 [驱动表、升级与报告读取测试](usb/README.md#hid-支持与升级)。
 
 使用前请启动本机容器服务，确保 `CONTAINER_CLI` 指向可用的 Intel 安装。标准 Kata 内核通常没有编入 USB 支持。以下命令在 macOS 编译原生助手，并在临时 Alpine 容器内构建静态接收程序和独立的 amd64 Linux 内核。需要 Xcode 命令行工具、网络连接和数 GiB 可用磁盘空间。
 

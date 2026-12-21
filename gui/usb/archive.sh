@@ -6,7 +6,7 @@ umask 077
 recipe=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 root=${CONTAINER_USB_ROOT:-"$HOME/.local/share/container-intel/usb"}
 root=$(cd "$root" && pwd)
-name=container-usb-amd64-6.18.56.tar
+name=container-usb-hid-amd64-6.18.56.tar
 out=$(dirname "$root")
 if [ -e "$out/$name" ] || [ -e "$out/$name.sha256" ]; then
   printf 'An archive already exists at %s/%s\n' "$out" "$name" >&2

@@ -18,6 +18,7 @@ import { useRuntime } from './useRuntime'
 const RunDialog = defineAsyncComponent(() => import('./RunDialog.vue'))
 const OperationDialog = defineAsyncComponent(() => import('./OperationDialog.vue'))
 const ResourceWorkspace = defineAsyncComponent(() => import('./ResourceWorkspace.vue'))
+const DockerWorkspace = defineAsyncComponent(() => import('./workspaces/DockerWorkspace.vue'))
 const { overview, running, customNetworks, systemVersion, containers, images, volumes,
   loading, error, warnings, updated, refreshKey, refresh } = useRuntime()
 const imageNames = computed(() => images.value.map(imageName).filter(Boolean))
@@ -210,7 +211,7 @@ async function submit() {
           <template v-if="error"><AlertCircle :size="30" /><h2>无法连接本机服务</h2><p>{{ error }}</p><button class="btn" :disabled="loading" @click="refresh()">重新连接</button></template>
           <template v-else><LoaderCircle class="spin" />正在读取运行环境…</template>
         </section>
-        <section v-else-if="!running && current !== 'commands' && current !== 'devices'" class="panel offline host-card">
+        <section v-else-if="!running && current !== 'commands' && current !== 'devices' && current !== 'docker'" class="panel offline host-card">
           <HostArt />
           <div>
             <h1>系统服务未启动</h1>
@@ -224,7 +225,8 @@ async function submit() {
           @remove="target => { if (inventory) dialog = { type: 'remove', view: inventory, target } }" @completed="completed" @failed="failure = $event" />
         <template v-else>
           <header class="page-title"><h1>{{ page.name }}</h1></header>
-          <ResourceWorkspace :key="current" :view="current" :overview="overview" :custom-networks="customNetworks" :refresh-key="refreshKey" @operation="operation" />
+          <DockerWorkspace v-if="current === 'docker'" :refresh-key="refreshKey" />
+          <ResourceWorkspace v-else :key="current" :view="current" :overview="overview" :custom-networks="customNetworks" :refresh-key="refreshKey" @operation="operation" />
         </template>
       </main>
     </div>

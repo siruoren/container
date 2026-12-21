@@ -8,7 +8,7 @@ export function sessionToken() {
 }
 
 /** 统一处理本地控制桥接服务的 HTTP 响应。 */
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...options,
     headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken()}` },

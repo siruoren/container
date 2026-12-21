@@ -60,7 +60,9 @@ done < "$here/lock/packages.sha256"
 xcrun clang -Wall -Wextra -O2 -fblocks -fobjc-arc -framework Foundation -framework IOKit -framework IOUSBHost "$here/host.m" -o "$work/host"
 "$work/host" selftest
 cp "$here/guest.c" "$here/guest-test.c" "$here/kernel.sh" "$work/"
-if [ ! -s "$output/bzImage" ] || [ "${REBUILD_KERNEL:-0}" = 1 ] || [ "${VERIFY_ONLY:-0}" = 1 ]; then
+# Never silently reuse a pre-HID kernel when the locked driver set has changed.
+if [ ! -s "$output/bzImage" ] || ! cmp -s "$output/kernel.config" "$here/lock/linux-amd64.config" ||
+   [ "${REBUILD_KERNEL:-0}" = 1 ] || [ "${VERIFY_ONLY:-0}" = 1 ]; then
   source=linux-6.18.56.tar.xz
   fetch_locked 4633bbda2ab95eaf2a7af4041236451d6759c72e6946265531af4b3aacefbf89 "$output/$source" "https://cdn.kernel.org/pub/linux/kernel/v6.x/$source"
   ln "$output/$source" "$work/$source"
