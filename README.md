@@ -19,12 +19,14 @@ The tool consumes and produces [OCI-compatible container images](https://github.
 | --- | --- |
 | 构建并验证 Intel 运行时 | [构建说明](./BUILDING.md#intel-mac-分支) · [实机验收记录](./docs/intel-macos-plan.md) |
 | 启动本地 Web 控制台、使用终端和文件管理 | [GUI 使用说明](./gui/README.md) |
-| 使用 Docker CLI、Compose、Buildx 和标准 Engine API | [安装、目录共享、端口和兼容范围](./tools/docker/README.md) |
-| 接入 USB 设备、读取 HID 报告 | [设备操作](./gui/README.md#usb-与-hid-设备接入intel-mac实验功能) · [HID 内核构建、升级和离线恢复](./gui/usb/README.md) |
+| 创建 Alpine、Ubuntu 或 Debian，进入虚拟机并调整资源 | [选择系统和免密 sudo](./gui/README.md#创建-linux-虚拟机) · [切换软件源](./gui/README.md#选择软件源) · [终端、文件、监控与设置](./gui/README.md#使用-linux-虚拟机) |
+| 在 Mac 上按名称访问容器和虚拟机 | [本地 DNS 域名](./gui/README.md#本地-dns-域名) |
+| 用官方 Docker CLI、Compose 和 Buildx 管理原生资源 | [安装、运行项目和接口覆盖范围](./tools/docker/README.md) |
+| 接入 USB 设备、读取 HID 报告 | [设备操作](./gui/README.md#usb-与-hid-设备接入intel-mac实验功能) · [内核构建、HID 验证和离线恢复](./gui/usb/README.md) |
 
-**HID 需要 `6.18.56-container-usb-hid` 专用内核。** 原版 Kata 内核和早期 `6.18.56-container-usb` 都未启用 HID。升级后新建启用 USB 的容器，用 `uname -r` 核对版本。实体设备需要在控制台单独确认接入。
+在 Intel Mac 控制台新建虚拟机时，已安装的自编译内核会自动用于启动。USB 和 HID 驱动已内置。虚拟机从「USB 设备」页选择外设，容器从「设备与虚拟化」选择设备和目标容器。两种方式均需单独确认接入。
 
-Docker 工作区使用独立的 `container-intel` context 和数据卷。已安装用户可运行 `docker --context container-intel compose ls`。Docker 资源与原生 `container` 资源分别管理。
+`docker --context container-intel ps -a` 和 `container list -a` 读取同一批原生容器。进入项目目录执行 `docker --context container-intel compose up -d`，就能在控制台查看项目及其原生容器、网络和卷。运行 `docker buildx build --load` 前请确认选中了该上下文且 `container builder status` 显示构建器正在运行。
 
 ## Get started
 
