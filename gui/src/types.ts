@@ -1,6 +1,7 @@
 export interface ContainerRecord {
   id: string
   image?: string
+  imageDigest?: string
   os?: string
   architecture?: string
   arch?: string
@@ -10,6 +11,15 @@ export interface ContainerRecord {
   cpus?: number
   memory?: number
   started?: string
+  created?: string
+  ports?: Array<{ hostAddress?: string; hostPort?: number; containerPort?: number; proto?: string }>
+  env?: string[]
+  mounts?: Array<{ destination?: string; source?: string; type?: string }>
+  command?: string[]
+  workdir?: string
+  readOnly?: boolean
+  networks?: Array<{ network?: string; ipv4Address?: string; hostname?: string; macAddress?: string }>
+  labels?: Record<string, string>
 }
 
 export interface ImageRecord {
@@ -43,7 +53,10 @@ export interface MachineRecord {
   state?: string
   cpus?: number
   memory?: number
+  ip?: string
   created?: string
+  diskSize?: number
+  default?: boolean
 }
 
 export interface ContainerStats {
@@ -100,4 +113,28 @@ export interface RunRequest {
   env: string[]
   entrypoint?: string
   command: string[]
+  cpus?: string
+  memory?: string
+  workdir?: string
+  volumes?: string[]
+  tmpfs?: string[]
+  labels?: string[]
+  readOnly?: boolean
+  init?: boolean
+}
+
+export interface FileEntry {
+  name: string
+  permissions: string
+  size: number
+  type: 'directory' | 'file' | 'other'
+}
+
+export interface BuilderRecord {
+  id: string
+  image?: string
+  state?: string
+  ip?: string
+  cpus?: number
+  memory?: number
 }

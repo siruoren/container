@@ -2,10 +2,10 @@
 
 本地控制台采用 **Node 桥接服务 + Vue 3/TypeScript + xterm.js/node-pty** 分层实现：
 
-- `server.mjs`：只绑定 `127.0.0.1`，提供静态页面、同源校验、启动令牌校验和 JSON API。
-- `control.mjs`：封装 `container` CLI，只接受 `operations.ts` 白名单中登记的动作，不执行浏览器传来的任意命令。
+- `server.mjs`：只绑定 `127.0.0.1`，提供静态页面、同源校验、启动令牌校验和 JSON API；新增容器文件列表、上传、下载、统计和创建接口。
+- `control.mjs`：封装 `container` CLI，只接受 `operations.ts` 白名单中登记的动作，不执行浏览器传来的任意命令；Kubernetes 查询会从临时 kubeconfig 解析并显式传递 context。
 - `terminal.mjs`：通过 WebSocket 将容器 `exec --interactive --tty` 连接到 xterm.js。
-- `src/`：Vue 视图层，`OperationsPanel.vue` 负责资源操作表单，`ContainerTerminal.vue` 负责真实交互终端，`HeroAction.vue` 通过 React 根节点挂载 HeroUI 按钮。
+- `src/`：Vue 视图层，`App.vue` 负责资源列表与容器创建，`ContainerDetail.vue`（Info / Stats / Logs / Terminal / Files）、`FileBrowser.vue`、`StatsCard.vue`、`ResourceWorkspace.vue` 分别负责容器详情、文件、统计和集群/机器/构建/网络/诊断视图；`OperationsPanel.vue` 负责剩余资源操作表单，`ContainerTerminal.vue` 负责真实交互终端，`HeroAction.vue` 通过 React 根节点挂载 HeroUI 按钮。
 
 ## 启动
 

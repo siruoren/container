@@ -1,5 +1,5 @@
 import type { OperationId } from '../operations'
-import type { ClusterRecord, ContainerRecord, ContainerStats, DiskUsage, ImageRecord, MachineRecord, RunRequest, SystemOverview, VolumeRecord } from './types'
+import type { BuilderRecord, ClusterRecord, ContainerRecord, ContainerStats, DiskUsage, FileEntry, ImageRecord, MachineRecord, RunRequest, SystemOverview, VolumeRecord } from './types'
 
 /** 从启动入口的 URL fragment 读取本地会话令牌，避免令牌出现在服务日志或页面请求中。 */
 export function sessionToken() {
@@ -50,7 +50,7 @@ export function fetchMachines() {
 
 /** 读取构建器状态。 */
 export function fetchBuilders() {
-  return request<unknown[]>('/api/builders')
+  return request<BuilderRecord[]>('/api/builders')
 }
 
 /** 读取所有运行中容器的实时资源快照。 */
@@ -61,6 +61,56 @@ export function fetchAllStats() {
 /** 读取镜像、容器和卷的磁盘占用。 */
 export function fetchDisk() {
   return request<DiskUsage>('/api/disk')
+}
+
+/** 读取本机 DNS 域名列表。 */
+export function fetchDNS() {
+  return request<unknown[]>('/api/dns')
+}
+
+/** 读取本机自定义网络列表。 */
+export function fetchNetworks() {
+  return request<unknown[]>('/api/networks')
+}
+
+/** 创建但不启动容器。 */
+export function createContainer(payload: RunRequest) {
+  return request<{ result?: string }>('/api/containers/create', { method: 'POST', body: JSON.stringify(payload) })
+}
+
+/** 查询单个容器的实时资源统计。 */
+export function fetchContainerStats(id: string) {
+  return request<ContainerStats[]>(`/api/containers/${encodeURIComponent(id)}/stats`)
+}
+
+/** 列出容器内目录，返回结构化文件和目录条目。 */
+export function listFiles(id: string, path: string) {
+  return request<{ path: string; entries: FileEntry[] }>('/api/containers/files/list', {
+    method: 'POST',
+    body: JSON.stringify({ id, path }),
+  })
+}
+
+/** 读取容器内文件内容并返回可下载的 Blob。 */
+export async function downloadFile(id: string, path: string) {
+  const response = await fetch('/api/containers/files/download', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken()}` },
+    body: JSON.stringify({ id, path }),
+  })
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({})) as { error?: string }
+    throw new Error(payload.error ?? `下载失败 (${response.status})`)
+  }
+  return response.blob()
+}
+
+/** 把本地文件内容上传到运行中的容器。 */
+export function uploadFile(id: string, path: string, content: string) {
+  return request<{ path: string; size: number }>('/api/containers/files/upload', {
+    method: 'POST',
+    body: JSON.stringify({ id, path, content }),
+  })
 }
 
 /** 启动 container 系统服务。 */

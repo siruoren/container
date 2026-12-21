@@ -4,22 +4,21 @@ import {
   containerAction,
   deleteImage,
   deleteVolume,
-  execContainer,
   fetchContainers,
   fetchImages,
-  fetchLogs,
   fetchOverview,
   fetchVolumes,
-  fetchStats,
-  inspectResource,
+  performOperation,
   pullImage,
   runContainer,
   startSystem,
   stopSystem,
 } from './api'
-import ContainerTerminal from './ContainerTerminal.vue'
+import { splitArguments } from './args'
+import ContainerDetail from './ContainerDetail.vue'
 import HeroAction from './HeroAction.vue'
 import OperationsPanel from './OperationsPanel.vue'
+import ResourceWorkspace from './ResourceWorkspace.vue'
 import type { ContainerRecord, ImageRecord, RunRequest, SystemOverview, VolumeRecord } from './types'
 
 const activeView = ref('overview')
@@ -31,35 +30,36 @@ const containers = ref<ContainerRecord[]>([])
 const images = ref<ImageRecord[]>([])
 const volumes = ref<VolumeRecord[]>([])
 const selectedContainer = ref<ContainerRecord | null>(null)
-const detailTab = ref<'info' | 'stats' | 'logs' | 'terminal' | 'files'>('info')
-const logs = ref('')
-const statsOutput = ref('')
 const supportsCustomNetworks = computed(() => Number(overview.value.host?.operatingSystem?.match(/\d+/)?.[0] ?? 0) >= 26)
-const filePath = ref('/')
-const fileOutput = ref('')
-const inspectOutput = ref('')
 const httpPort = ref(18081)
 const pendingAction = ref(false)
 const imageReference = ref('python:3.12-slim')
 const refreshTimer = ref<number | undefined>()
-const runForm = reactive<RunRequest>({
+const runForm = reactive({
   image: 'python:3.12-slim',
   name: 'web-service',
   platform: 'linux/amd64',
   detach: true,
   remove: false,
-  publish: ['127.0.0.1:18080:80'],
-  env: [],
-  command: ['python', '-m', 'http.server', '80', '--directory', '/www'],
+})
+const advancedOpen = ref(false)
+const formText = reactive({
+  publish: '127.0.0.1:18080:80',
+  command: 'python -m http.server 80 --directory /www',
+  env: '',
+  volumes: '',
+  tmpfs: '',
+  labels: '',
+  entrypoint: '',
+  cpus: '4',
+  memory: '1g',
+  workdir: '/',
+  readOnly: false,
+  init: false,
 })
 
-const detailTabs = [
-  { id: 'info', label: 'Info' },
-  { id: 'stats', label: 'Stats' },
-  { id: 'logs', label: 'Logs' },
-  { id: 'terminal', label: 'Terminal' },
-  { id: 'files', label: 'Files' },
-] as const
+const advancedViews = ['builds', 'networks', 'clusters', 'pods', 'services', 'machines', 'activity', 'commands', 'devices']
+const workspaceViews = new Set(advancedViews)
 
 const navigation = [
   { id: 'overview', label: '概览', symbol: '◈' },
@@ -149,12 +149,49 @@ async function toggleSystem() {
   }
 }
 
+/** 收集表单中用户填写的多行列表字段并生成运行请求。 */
+function buildRunRequest(): RunRequest {
+  let command: string[] = []
+  try {
+    command = splitArguments(formText.command)
+  } catch (error) {
+    throw new Error(error instanceof Error ? error.message : '命令格式无效')
+  }
+  const publish = formText.publish.split(/[,\n]/).map((item) => item.trim()).filter(Boolean)
+  const env = formText.env.split('\n').map((item) => item.trim()).filter(Boolean)
+  const volumes = formText.volumes.split('\n').map((item) => item.trim()).filter(Boolean)
+  const tmpfs = formText.tmpfs.split('\n').map((item) => item.trim()).filter(Boolean)
+  const labels = formText.labels.split('\n').map((item) => item.trim()).filter(Boolean)
+  return {
+    image: runForm.image.trim(),
+    name: runForm.name?.trim() || undefined,
+    platform: runForm.platform?.trim() || undefined,
+    detach: runForm.detach,
+    remove: runForm.remove,
+    publish,
+    env,
+    volumes,
+    tmpfs,
+    labels,
+    entrypoint: formText.entrypoint.trim() || undefined,
+    command,
+    cpus: formText.cpus.trim() || undefined,
+    memory: formText.memory.trim() || undefined,
+    workdir: formText.workdir.trim() || undefined,
+    readOnly: formText.readOnly,
+    init: formText.init,
+  }
+}
+
 /** 运行表单中的容器定义。 */
 async function submitRun() {
   if (pendingAction.value) return
   pendingAction.value = true
+  errorMessage.value = ''
   try {
-    await runContainer({ ...runForm, publish: runForm.publish.filter(Boolean) })
+    const request = buildRunRequest()
+    if (!request.image) throw new Error('请输入镜像引用')
+    await runContainer(request)
     showNotice(`已启动 ${runForm.name || runForm.image}`)
     activeView.value = 'containers'
     await refresh()
@@ -172,9 +209,16 @@ async function deployHTTPExample() {
   runForm.platform = `linux/${overview.value.host?.architecture ?? 'amd64'}`
   runForm.detach = true
   runForm.remove = false
-  runForm.publish = [`127.0.0.1:${httpPort.value}:80`]
-  runForm.entrypoint = '/bin/sh'
-  runForm.command = ['-c', 'mkdir -p /www && printf "container-http\\n" >/www/index.html && exec python -u -m http.server 80 --directory /www']
+  formText.publish = `127.0.0.1:${httpPort.value}:80`
+  formText.entrypoint = '/bin/sh'
+  formText.command = `-c 'mkdir -p /www && printf "container-http\\n" >/www/index.html && exec python -u -m http.server 80 --directory /www'`
+  formText.env = ''
+  formText.volumes = ''
+  formText.tmpfs = ''
+  formText.labels = ''
+  formText.workdir = '/'
+  formText.readOnly = false
+  formText.init = false
   await submitRun()
 }
 
@@ -189,19 +233,43 @@ async function applyContainerAction(container: ContainerRecord, action: 'start' 
   }
 }
 
-/** 打开容器详情并加载最近日志。 */
-async function inspectContainer(container: ContainerRecord) {
+/** 选中容器并清除上一个容器的详情状态。 */
+function inspectContainer(container: ContainerRecord) {
   selectedContainer.value = container
-  detailTab.value = 'info'
-  logs.value = ''
-  inspectOutput.value = ''
-  statsOutput.value = ''
-  fileOutput.value = ''
+}
+
+/** 对选中容器执行容器级操作（提交、信号、导出、清理等）。 */
+async function containerOperation(action: string, confirmed = false) {
+  if (!selectedContainer.value) return
+  const id = selectedContainer.value.id
+  const values: Record<string, string> = { id }
   try {
-    const result = await fetchLogs(container.id)
-    if (selectedContainer.value?.id === container.id) logs.value = result.logs ?? '暂无日志'
+    if (action === 'commit') {
+      const target = window.prompt('提交为镜像引用', `${id}:snapshot`)
+      if (!target) return
+      values.image = target
+    } else if (action === 'signal') {
+      const signal = window.prompt('发送信号', 'TERM')
+      if (!signal) return
+      values.signal = signal
+    } else if (action === 'export') {
+      const output = window.prompt('导出 tar 的宿主机绝对路径', `/tmp/${id}.tar`)
+      if (!output) return
+      values.path = output
+    } else if (action === 'copy') {
+      const source = window.prompt('源路径（容器:path 或本机绝对路径）', `${id}:/tmp/a`)
+      if (!source) return
+      const destination = window.prompt('目标路径', '/tmp/b')
+      if (!destination) return
+      values.source = source
+      values.destination = destination
+    }
+    if (['commit', 'signal', 'export', 'copy', 'clean'].includes(action) && !window.confirm(`确认执行 ${action}？`)) return
+    const { result } = await performOperation(action as Parameters<typeof performOperation>[0], values, action !== 'commit')
+    showNotice(typeof result === 'string' && result ? result : '操作已完成')
+    await refresh()
   } catch (error) {
-    logs.value = error instanceof Error ? error.message : String(error)
+    errorMessage.value = error instanceof Error ? error.message : String(error)
   }
 }
 
@@ -237,42 +305,6 @@ async function removeVolume(volume: VolumeRecord) {
     await refresh()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : String(error)
-  }
-}
-
-/** 加载选中容器的资源统计。 */
-async function loadStats() {
-  if (!selectedContainer.value) return
-  try {
-    const { result } = await fetchStats(selectedContainer.value.id)
-    statsOutput.value = JSON.stringify(result, null, 2)
-  } catch (error) {
-    statsOutput.value = error instanceof Error ? error.message : String(error)
-  }
-}
-
-/** 加载选中容器的完整配置。 */
-async function loadInspect() {
-  if (!selectedContainer.value) return
-  try {
-    const result = await inspectResource(selectedContainer.value.id)
-    inspectOutput.value = JSON.stringify(result.result, null, 2)
-  } catch (error) {
-    inspectOutput.value = error instanceof Error ? error.message : String(error)
-  }
-}
-
-/** 列出运行中容器的指定目录，路径作为单个参数传入。 */
-async function listFiles() {
-  if (!selectedContainer.value || !filePath.value.startsWith('/')) {
-    fileOutput.value = '请输入容器内的绝对路径'
-    return
-  }
-  try {
-    const result = await execContainer(selectedContainer.value.id, ['ls', '-la', '--', filePath.value])
-    fileOutput.value = result.output || '目录为空'
-  } catch (error) {
-    fileOutput.value = error instanceof Error ? error.message : String(error)
   }
 }
 
@@ -393,10 +425,20 @@ onUnmounted(() => {
             <div class="panel-heading"><div><span class="eyebrow">CREATE</span><h3>运行容器</h3></div></div>
             <label>镜像<input v-model="runForm.image" placeholder="alpine:3.20" /></label>
             <div class="form-row"><label>名称<input v-model="runForm.name" placeholder="my-container" /></label><label>平台<input v-model="runForm.platform" placeholder="linux/amd64" /></label></div>
-            <label>发布端口<input v-model="runForm.publish[0]" placeholder="127.0.0.1:8080:80" /></label>
-            <label>命令<input :value="runForm.command.join(' ')" placeholder="/bin/sh" @input="runForm.command = ($event.target as HTMLInputElement).value.split(/\s+/).filter(Boolean)" /></label>
+            <label>发布端口<input v-model="formText.publish" placeholder="127.0.0.1:8080:80" /></label>
+            <label>命令<input v-model="formText.command" placeholder="/bin/sh -c echo hi" /></label>
             <div class="check-row"><label><input v-model="runForm.detach" type="checkbox" /> 后台运行</label><label><input v-model="runForm.remove" type="checkbox" /> 退出后删除</label></div>
-            <button class="primary-button wide" @click="submitRun">启动容器</button>
+            <button class="small-button" type="button" @click="advancedOpen = !advancedOpen">{{ advancedOpen ? '收起高级选项' : '高级选项（环境、卷、资源）' }}</button>
+            <div v-if="advancedOpen" class="advanced-fields">
+              <div class="form-row"><label>CPU<input v-model="formText.cpus" placeholder="4" /></label><label>内存<input v-model="formText.memory" placeholder="1g" /></label></div>
+              <div class="form-row"><label>工作目录<input v-model="formText.workdir" placeholder="/" /></label><label>Entrypoint<input v-model="formText.entrypoint" placeholder="/bin/sh" /></label></div>
+              <label>环境变量（每行 KEY=VALUE）<textarea v-model="formText.env" rows="3" placeholder="FOO=bar"></textarea></label>
+              <label>卷挂载（每行 卷名:/路径）<textarea v-model="formText.volumes" rows="2" placeholder="data-volume:/data"></textarea></label>
+              <label>临时挂载 tmpfs（每行 路径）<textarea v-model="formText.tmpfs" rows="2" placeholder="/tmp"></textarea></label>
+              <label>标签（每行 key=value）<textarea v-model="formText.labels" rows="2"></textarea></label>
+              <div class="check-row"><label><input v-model="formText.readOnly" type="checkbox" /> 只读根文件系统</label><label><input v-model="formText.init" type="checkbox" /> 启用 init</label></div>
+            </div>
+            <button class="primary-button wide" :disabled="pendingAction" @click="submitRun">{{ pendingAction ? '启动中…' : '启动容器' }}</button>
           </article>
           <article class="panel table-panel">
             <div class="panel-heading"><div><span class="eyebrow">ALL CONTAINERS</span><h3>{{ containers.length }} 个容器</h3></div></div>
@@ -411,24 +453,15 @@ onUnmounted(() => {
             <div v-else class="empty-state"><span>□</span><strong>还没有容器</strong><p>从左侧表单或概览页部署第一个服务。</p></div>
           </article>
         </div>
-        <article v-if="selectedContainer" class="panel detail-panel">
-          <div class="panel-heading"><div><span class="eyebrow">INSPECT · {{ selectedContainer.id }}</span><h3>容器详情</h3></div><span class="status-badge online">{{ selectedContainer.state ?? selectedContainer.status }}</span></div>
-          <div class="detail-tabs"><button v-for="tab in detailTabs" :key="tab.id" :class="{ active: detailTab === tab.id }" @click="detailTab = tab.id">{{ tab.label }}</button></div>
-          <div v-if="detailTab === 'info'" class="detail-grid"><div><span>地址</span><strong>{{ selectedContainer.ip ?? '—' }}</strong></div><div><span>架构</span><strong>{{ selectedContainer.architecture ?? selectedContainer.arch ?? 'amd64' }}</strong></div><div><span>镜像</span><strong>{{ selectedContainer.image }}</strong></div><div><span>CPU</span><strong>{{ selectedContainer.cpus ?? '—' }}</strong></div><div><span>内存</span><strong>{{ selectedContainer.memory ? `${Math.round(selectedContainer.memory / 1048576)} MiB` : '—' }}</strong></div><div><span>启动时间</span><strong>{{ selectedContainer.started ?? '—' }}</strong></div><button class="small-button detail-command" @click="loadInspect">加载完整配置</button></div>
-          <div v-if="detailTab === 'info' && inspectOutput" class="console-single"><pre>{{ inspectOutput }}</pre></div>
-          <div v-if="detailTab === 'stats'" class="console-single"><div class="console-title">RESOURCE STATS</div><button class="small-button" @click="loadStats">刷新统计</button><pre>{{ statsOutput || '点击刷新统计读取 CPU、内存、网络和进程数据' }}</pre></div>
-          <div v-else-if="detailTab === 'logs'" class="console-single"><div class="console-title">CONTAINER LOGS</div><pre>{{ logs || '暂无日志' }}</pre></div>
-          <template v-else-if="detailTab === 'terminal'">
-            <ContainerTerminal v-if="selectedContainer.state === 'running'" :key="selectedContainer.id" :id="selectedContainer.id" />
-            <p v-else class="notice">启动容器后可打开终端。</p>
-          </template>
-          <div v-else-if="detailTab === 'files'" class="console-single">
-            <form class="exec-line" @submit.prevent="listFiles">
-              <label for="container-path">目录</label>
-              <input id="container-path" v-model="filePath" required />
-              <button class="small-button" :disabled="selectedContainer.state !== 'running'">列出文件</button>
-            </form>
-            <pre v-if="fileOutput">{{ fileOutput }}</pre>
+        <ContainerDetail v-if="selectedContainer" :key="selectedContainer.id" :container="selectedContainer" />
+        <article v-if="selectedContainer" class="panel table-panel">
+          <div class="panel-heading"><div><span class="eyebrow">CONTAINER ACTIONS · {{ selectedContainer.id }}</span><h3>更多操作</h3></div></div>
+          <div class="button-row padded">
+            <button class="small-button" :disabled="pendingAction" @click="containerOperation('commit')">提交为镜像</button>
+            <button class="small-button" :disabled="pendingAction" @click="containerOperation('copy')">复制文件</button>
+            <button class="small-button" :disabled="pendingAction" @click="containerOperation('export')">导出文件系统</button>
+            <button class="small-button" :disabled="pendingAction" @click="containerOperation('signal')">发送信号</button>
+            <button class="small-button" :disabled="pendingAction" @click="containerOperation('clean')">清理容器操作</button>
           </div>
         </article>
       </section>
@@ -436,25 +469,17 @@ onUnmounted(() => {
       <section v-else-if="activeView === 'images'" class="view-stack">
         <div class="section-intro"><div><span class="eyebrow">IMAGE LIBRARY</span><h2>镜像仓库</h2></div><p>拉取、检查和清理本地 OCI 镜像。</p></div>
         <article class="panel pull-panel"><div class="input-with-button"><input v-model="imageReference" placeholder="nginx:latest" @keyup.enter="pullSelectedImage" /><button class="primary-button" @click="pullSelectedImage">拉取镜像</button></div></article>
-        <article class="panel table-panel"><div class="panel-heading"><div><span class="eyebrow">LOCAL IMAGES</span><h3>{{ images.length }} 个镜像</h3></div></div><div v-if="images.length" class="resource-table"><div v-for="(image, index) in images" :key="resourceName(image as Record<string, unknown>, String(index))" class="resource-row"><div class="resource-main"><span class="image-mark">◉</span><strong>{{ resourceName(image as Record<string, unknown>, 'unnamed') }}</strong><small>{{ image.digest ?? 'local image' }}</small></div><span class="state-text">{{ image.platforms?.join(', ') ?? 'OCI' }}</span><div class="row-actions"><button @click="removeImage(image)">删除</button></div></div></div><div v-else class="empty-state"><span>◉</span><strong>镜像库为空</strong><p>输入镜像引用后开始拉取。</p></div></article>
+        <article class="panel table-panel"><div class="panel-heading"><div><span class="eyebrow">LOCAL IMAGES</span><h3>{{ images.length }} 个镜像</h3></div></div><div v-if="images.length" class="resource-table"><div v-for="(image, index) in images" :key="resourceName(image as Record<string, unknown>, String(index))" class="resource-row static"><div class="resource-main"><span class="image-mark">◉</span><strong>{{ resourceName(image as Record<string, unknown>, 'unnamed') }}</strong><small>{{ image.digest ?? 'local image' }}</small></div><span class="state-text">{{ image.platforms?.join(', ') ?? 'OCI' }}</span><div class="row-actions"><button @click="removeImage(image)">删除</button></div></div></div><div v-else class="empty-state"><span>◉</span><strong>镜像库为空</strong><p>输入镜像引用后开始拉取。</p></div></article>
+        <OperationsPanel key="images-extra" group="images" :custom-networks="supportsCustomNetworks" @completed="refresh" />
       </section>
 
       <section v-else-if="activeView === 'volumes'" class="view-stack">
         <div class="section-intro"><div><span class="eyebrow">PERSISTENT STORAGE</span><h2>卷管理</h2></div><p>管理容器的持久化数据空间。</p></div>
-        <article class="panel table-panel"><div class="panel-heading"><div><span class="eyebrow">LOCAL VOLUMES</span><h3>{{ volumes.length }} 个卷</h3></div></div><div v-if="volumes.length" class="resource-table"><div v-for="(volume, index) in volumes" :key="resourceName(volume as Record<string, unknown>, String(index))" class="resource-row"><div class="resource-main"><span class="image-mark volume-mark">▱</span><strong>{{ resourceName(volume as Record<string, unknown>, 'unnamed') }}</strong><small>{{ volume.driver ?? 'local' }}</small></div><div class="row-actions"><button @click="removeVolume(volume)">删除</button></div></div></div><div v-else class="empty-state"><span>▱</span><strong>还没有卷</strong><p>创建容器时可通过卷挂载持久化数据。</p></div></article>
+        <article class="panel table-panel"><div class="panel-heading"><div><span class="eyebrow">LOCAL VOLUMES</span><h3>{{ volumes.length }} 个卷</h3></div></div><div v-if="volumes.length" class="resource-table"><div v-for="(volume, index) in volumes" :key="resourceName(volume as Record<string, unknown>, String(index))" class="resource-row static"><div class="resource-main"><span class="image-mark volume-mark">▱</span><strong>{{ resourceName(volume as Record<string, unknown>, 'unnamed') }}</strong><small>{{ volume.driver ?? 'local' }}</small></div><div class="row-actions"><button @click="removeVolume(volume)">删除</button></div></div></div><div v-else class="empty-state"><span>▱</span><strong>还没有卷</strong><p>创建容器时可通过卷挂载持久化数据。</p></div></article>
+        <OperationsPanel key="volumes-extra" group="volumes" :custom-networks="supportsCustomNetworks" @completed="refresh" />
       </section>
 
-      <p v-if="activeView === 'networks' && !supportsCustomNetworks" class="notice">
-        macOS 15 提供默认 NAT。创建和管理自定义网络需要 macOS 26。
-      </p>
-      <p v-if="activeView === 'pods' || activeView === 'services'" class="notice">
-        需要运行中的本地集群及本机 kubectl。
-      </p>
-      <p v-if="activeView === 'devices'" class="notice">
-        Apple container 提供虚拟设备。当前运行时没有通用 USB 直通接口。
-      </p>
-      <OperationsPanel v-if="activeView !== 'overview'" :key="activeView" :group="activeView"
-        :custom-networks="supportsCustomNetworks" @completed="refresh" />
+      <ResourceWorkspace v-else-if="workspaceViews.has(activeView)" :key="activeView" :view="activeView" :custom-networks="supportsCustomNetworks" />
     </main>
   </div>
 </template>

@@ -1,5 +1,9 @@
 import http from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { executeOperation, macOSMajorVersion, runCLI } from './control.mjs'
 import { attachTerminal } from './terminal.mjs'
 import { hasSession, sessionURL } from './session.mjs'
@@ -22,7 +26,7 @@ async function readBody(request) {
   let bytes = 0
   for await (const chunk of request) {
     bytes += chunk.length
-    if (bytes > 64 * 1024) throw new Error('请求超过 64 KiB')
+    if (bytes > 4 * 1024 * 1024) throw new Error('请求超过 4 MiB')
     chunks.push(chunk)
   }
   const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
@@ -73,18 +77,45 @@ function queryArgs(pathname) {
   throw new Error('route not found')
 }
 
+/** 校验容器内的绝对文件路径，拒绝空字节和目录穿越。 */
+function requireContainerPath(value) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.length > 1024 || /[\u0000-\u001f]/.test(value)) {
+    throw new Error('请输入容器内的合法绝对路径')
+  }
+  const normalized = value.replace(/\/+/g, '/')
+  if (normalized.split('/').includes('..')) throw new Error('路径不能包含 ..')
+  return normalized
+}
+
+/** 清理 CLI 调试构建写入 stderr 的噪声并返回纯文本输出。 */
+function cleanOutput(value) {
+  return String(value ?? '').replace(/^Warning! Running debug build.*\n?/gm, '').trimEnd()
+}
+
 /** 把 CLI 容器记录映射为 GUI 使用的扁平资源模型。 */
 function normalizeContainer(item) {
+  const configuration = item.configuration ?? {}
+  const status = item.status ?? {}
   return {
     id: item.id,
-    image: item.configuration?.image?.reference,
-    os: item.configuration?.platform?.os,
-    architecture: item.configuration?.platform?.architecture,
-    state: item.status?.state,
-    ip: item.status?.networks?.[0]?.ipv4Address,
-    cpus: item.configuration?.resources?.cpus,
-    memory: item.configuration?.resources?.memoryInBytes,
-    started: item.status?.startedDate,
+    image: configuration.image?.reference,
+    imageDigest: configuration.image?.descriptor?.digest,
+    os: configuration.platform?.os,
+    architecture: configuration.platform?.architecture,
+    state: status.state,
+    ip: status.networks?.[0]?.ipv4Address,
+    cpus: configuration.resources?.cpus,
+    memory: configuration.resources?.memoryInBytes,
+    started: status.startedDate,
+    created: configuration.creationDate,
+    ports: configuration.publishedPorts ?? [],
+    env: configuration.initProcess?.environment ?? [],
+    mounts: configuration.mounts ?? [],
+    command: [configuration.initProcess?.executable, ...(configuration.initProcess?.arguments ?? [])].filter(Boolean),
+    workdir: configuration.initProcess?.workingDirectory,
+    readOnly: configuration.readOnly,
+    networks: status.networks ?? [],
+    labels: configuration.labels ?? {},
   }
 }
 
@@ -94,6 +125,7 @@ function normalizeImage(item) {
     name: item.configuration?.name,
     digest: item.configuration?.descriptor?.digest,
     created: item.configuration?.creationDate,
+    size: (item.variants ?? []).reduce((sum, variant) => sum + (variant.size ?? 0), 0),
     platforms: (item.variants ?? []).map((variant) => `${variant.platform?.os}/${variant.platform?.architecture}`),
   }
 }
@@ -135,6 +167,18 @@ function normalizeMachine(item) {
   }
 }
 
+/** 把构建器容器记录映射为状态、地址和资源字段。 */
+function normalizeBuilder(item) {
+  return {
+    id: item.id,
+    image: item.configuration?.image?.reference,
+    state: item.status?.state ?? item.status,
+    ip: item.status?.networks?.[0]?.ipv4Address,
+    cpus: item.configuration?.resources?.cpus,
+    memory: item.configuration?.resources?.memoryInBytes,
+  }
+}
+
 /** 统一系统状态字段，避免让前端依赖 CLI 内部响应结构。 */
 function normalizeOverview(item) {
   return {
@@ -156,19 +200,34 @@ async function queryResource(pathname) {
   if (pathname === '/api/volumes') return payload.map(normalizeVolume)
   if (pathname === '/api/clusters') return payload.map(normalizeCluster)
   if (pathname === '/api/machines') return payload.map(normalizeMachine)
+  if (pathname === '/api/builders') return payload.map(normalizeBuilder)
   return payload
 }
 
-/** 生成容器运行命令，供 HTTP 服务卡片和通用启动表单复用。 */
+/** 生成容器运行命令，供 HTTP 服务卡片和创建表单复用。 */
 function runArgs(body) {
   const args = ['run']
   if (body.detach) args.push('--detach')
   if (body.remove) args.push('--rm')
+  if (body.readOnly) args.push('--read-only')
+  if (body.init) args.push('--init')
   if (body.name) args.push('--name', requireIdentifier(body.name, 'name'))
   if (body.platform) args.push('--platform', requireIdentifier(body.platform, 'platform'))
+  if (body.cpus !== undefined && body.cpus !== '') {
+    if (!/^[1-9]\d{0,3}$/.test(String(body.cpus))) throw new Error('cpus 必须是正整数')
+    args.push('--cpus', String(body.cpus))
+  }
+  if (body.memory) {
+    if (!/^[1-9]\d{0,5}[KMGTPkmgtp]?$/.test(String(body.memory))) throw new Error('memory 格式无效')
+    // CLI 只接受大写容量后缀，这里统一规范化用户输入的 1g / 256m。
+    args.push('--memory', String(body.memory).toUpperCase())
+  }
+  if (body.workdir) args.push('--workdir', requireContainerPath(body.workdir))
   for (const publish of body.publish ?? []) args.push('--publish', requireIdentifier(publish, 'publish'))
   if (body.volumes?.length) for (const volume of requireCommand(body.volumes)) args.push(`--volume=${volume}`)
+  if (body.tmpfs?.length) for (const tmpfs of requireCommand(body.tmpfs)) args.push(`--tmpfs=${tmpfs}`)
   if (body.env?.length) for (const env of requireCommand(body.env)) args.push(`--env=${env}`)
+  if (body.labels?.length) for (const label of requireCommand(body.labels)) args.push(`--label=${label}`)
   if (body.entrypoint) {
     if (typeof body.entrypoint !== 'string') throw new Error('entrypoint 必须是字符串')
     args.push(`--entrypoint=${body.entrypoint}`)
@@ -177,6 +236,73 @@ function runArgs(body) {
   args.push(requireIdentifier(body.image, 'image'))
   if (body.command?.length) args.push(...requireCommand(body.command))
   return args
+}
+
+/** 解析容器内长格式目录列表，输出可供前端浏览的条目。 */
+function parseDirectoryListing(text) {
+  const entries = []
+  for (const line of cleanOutput(text).split('\n')) {
+    if (!line || /^total\s/.test(line)) continue
+    const match = /^([dlcbps-][rwxstST-]{9}[.+@]?)\s+\d+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\S+\s+(.+)$/.exec(line)
+    if (!match) continue
+    const [, permissions, size, rawName] = match
+    const name = rawName.split(' -> ')[0]
+    if (name === '.' || name === '..') continue
+    entries.push({ name, permissions, size: Number(size), type: permissions.startsWith('d') ? 'directory' : permissions.startsWith('-') ? 'file' : 'other' })
+  }
+  return entries
+}
+
+/** 执行 CLI 并同时返回 stdout 与 stderr，便于文件接口保留列目录输出。 */
+async function runCLICapture(args) {
+  try {
+    const cli = process.env.CONTAINER_CLI ?? 'container'
+    return await promisify(execFile)(cli, args, { env: { ...process.env, NO_COLOR: '1' }, timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024 })
+  } catch (error) {
+    if (error.stdout || error.stderr) return { stdout: error.stdout ?? '', stderr: error.stderr ?? '' }
+    throw error
+  }
+}
+
+/** 列出容器内的目录内容。 */
+async function listContainerFiles(id, path) {
+  const target = requireContainerPath(path)
+  const { stdout, stderr } = await runCLICapture(['exec', id, 'ls', '-la', '--', target])
+  const entries = parseDirectoryListing(stdout)
+  if (!entries.length && cleanOutput(stderr)) throw new Error(cleanOutput(stderr))
+  return { path: target, entries }
+}
+
+/** 将浏览器上传的文件写入临时目录后通过 CLI 复制进容器。 */
+async function uploadContainerFile(id, path, content) {
+  const target = requireContainerPath(path)
+  if (typeof content !== 'string') throw new Error('缺少文件内容')
+  const bytes = Buffer.from(content, 'base64')
+  if (bytes.length > 2 * 1024 * 1024) throw new Error('上传文件不能超过 2 MiB')
+  const directory = await mkdtemp(join(tmpdir(), 'container-gui-upload-'))
+  try {
+    const file = join(directory, 'upload.bin')
+    await writeFile(file, bytes)
+    await runCLI(['copy', file, `${id}:${target}`])
+    return { path: target, size: bytes.length }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+/** 把容器内的文件复制到临时文件并返回下载结果。 */
+async function downloadContainerFile(id, path) {
+  const target = requireContainerPath(path)
+  const directory = await mkdtemp(join(tmpdir(), 'container-gui-download-'))
+  try {
+    const file = join(directory, 'download.bin')
+    await runCLI(['copy', `${id}:${target}`, file])
+    const bytes = await readFile(file)
+    if (bytes.length > 4 * 1024 * 1024) throw new Error('文件超过 4 MiB，无法在浏览器内下载')
+    return { name: target.split('/').filter(Boolean).at(-1) ?? 'download', bytes }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 }
 
 /** 提供浏览器入口及 Vite 构建出的静态资源。 */
@@ -233,7 +359,13 @@ async function handleRequest(request, response) {
       const id = requireIdentifier(decodeURIComponent(url.pathname.split('/')[3]))
       const lines = url.searchParams.get('lines') ?? '200'
       if (!/^[1-9]\d{0,3}$/.test(lines)) throw new Error('日志行数必须在 1 到 9999 之间')
-      sendJSON(response, 200, { logs: await runCLI(['logs', '-n', lines, id]) })
+      sendJSON(response, 200, { logs: cleanOutput(await runCLI(['logs', '-n', lines, id])) })
+      return
+    }
+    if (request.method === 'GET' && url.pathname.startsWith('/api/containers/') && url.pathname.endsWith('/stats')) {
+      const id = requireIdentifier(decodeURIComponent(url.pathname.split('/')[3]))
+      const stats = await runCLI(['stats', '--no-stream', '--format', 'json', id], true)
+      sendJSON(response, 200, stats)
       return
     }
 
@@ -259,6 +391,46 @@ async function handleRequest(request, response) {
     }
     if (url.pathname === '/api/containers/run') {
       sendJSON(response, 200, await runCLI(runArgs(body)))
+      return
+    }
+    if (url.pathname === '/api/containers/files/list') {
+      const id = requireIdentifier(body.id)
+      sendJSON(response, 200, await listContainerFiles(id, body.path))
+      return
+    }
+    if (url.pathname === '/api/containers/files/download') {
+      const id = requireIdentifier(body.id)
+      const { name, bytes } = await downloadContainerFile(id, body.path)
+      response.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-disposition': `attachment; filename="${name.replace(/[^A-Za-z0-9_.-]/g, '_')}"`,
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'no-store',
+      })
+      response.end(bytes)
+      return
+    }
+    if (url.pathname === '/api/containers/files/upload') {
+      const id = requireIdentifier(body.id)
+      sendJSON(response, 200, await uploadContainerFile(id, body.path, body.content))
+      return
+    }
+    if (url.pathname === '/api/containers/create') {
+      const createBody = body
+      const args = ['create']
+      if (createBody.name) args.push('--name', requireIdentifier(createBody.name, 'name'))
+      if (createBody.platform) args.push('--platform', requireIdentifier(createBody.platform, 'platform'))
+      if (createBody.cpus) args.push('--cpus', String(createBody.cpus))
+      if (createBody.memory) args.push('--memory', String(createBody.memory))
+      if (createBody.workdir) args.push('--workdir', requireContainerPath(createBody.workdir))
+      if (createBody.entrypoint) args.push(`--entrypoint=${String(createBody.entrypoint)}`)
+      for (const publish of createBody.publish ?? []) args.push('--publish', requireIdentifier(publish, 'publish'))
+      for (const volume of createBody.volumes ?? []) args.push(`--volume=${volume}`)
+      for (const env of createBody.env ?? []) args.push(`--env=${env}`)
+      for (const label of createBody.labels ?? []) args.push(`--label=${label}`)
+      args.push(requireIdentifier(createBody.image, 'image'))
+      if (Array.isArray(createBody.command)) args.push(...requireCommand(createBody.command))
+      sendJSON(response, 200, { result: await runCLI(args) })
       return
     }
 
@@ -289,7 +461,7 @@ async function handleRequest(request, response) {
     }
     throw new Error('route not found')
   } catch (error) {
-    sendJSON(response, 400, { error: error.stderr?.trim() || error.message || String(error) })
+    sendJSON(response, 400, { error: cleanOutput(error.stderr?.trim() || error.message || String(error)) })
   }
 }
 

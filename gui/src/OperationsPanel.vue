@@ -3,10 +3,12 @@ import { computed, ref, watch } from 'vue'
 import { operations, type Operation, type OperationId } from '../operations'
 import { performOperation } from './api'
 
-const props = defineProps<{ group: string; customNetworks: boolean }>()
+const props = defineProps<{ group: string; customNetworks: boolean; only?: OperationId[] }>()
 const emit = defineEmits<{ completed: [] }>()
 const choices = computed(() => (Object.entries(operations) as [OperationId, Operation][])
-  .filter(([, operation]) => operation.group === props.group && (!operation.macOS26 || props.customNetworks)))
+  .filter(([id, operation]) => operation.group === props.group &&
+    (!props.only || props.only.includes(id)) &&
+    (!operation.macOS26 || props.customNetworks)))
 const selected = ref<OperationId>()
 const input = ref<Record<string, string>>({})
 const operation = computed<Operation | undefined>(() => selected.value && operations[selected.value])

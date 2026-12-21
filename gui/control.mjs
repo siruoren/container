@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -54,13 +54,26 @@ function operationArgs(operation, values) {
   return args
 }
 
+/** 从生成的 kubeconfig 读取上下文名，供 kubectl 显式选择集群而不是回落到 localhost。 */
+async function readContextName(config, fallback) {
+  const text = await readFile(config, 'utf8')
+  const current = text.match(/^current-context:\s*(\S+)\s*$/m)
+  if (current?.[1]) return current[1]
+  const contextBlock = text.match(/^contexts:\s*\n-\s*name:\s*(\S+)\s*$/m)
+  const name = contextBlock?.[1] ?? fallback
+  // write-config 在没有既有 current-context 时不会写入该字段，临时配置里补上以便 kubectl 正常选择上下文。
+  if (contextBlock) await writeFile(config, text.replace(/^contexts:/m, `current-context: ${name}\ncontexts:`), 'utf8')
+  return name
+}
+
 /** 从指定本地集群生成临时 kubeconfig，再查询对应的 Kubernetes 对象。 */
 async function runKubernetes(cluster, args, json) {
   const directory = await mkdtemp(join(tmpdir(), 'container-gui-kube-'))
   try {
     const config = join(directory, 'config')
     await runCLI(['cluster', 'write-config', `--name=${cluster}`, `--kubeconfig=${config}`])
-    return await run(process.env.CONTAINER_GUI_KUBECTL ?? 'kubectl', ['--kubeconfig', config, '--request-timeout=30s', ...args], json)
+    const context = await readContextName(config, cluster)
+    return await run(process.env.CONTAINER_GUI_KUBECTL ?? 'kubectl', ['--kubeconfig', config, '--context', context, '--request-timeout=30s', ...args], json)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
