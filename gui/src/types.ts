@@ -20,6 +20,23 @@ export interface ContainerRecord {
   readOnly?: boolean
   networks?: Array<{ network?: string; ipv4Address?: string; hostname?: string; macAddress?: string }>
   labels?: Record<string, string>
+  usb?: boolean
+}
+
+export interface UsbDevice {
+  id: string
+  name: string
+  vendorId: string
+  productId: string
+  location: string
+  speed: number
+  container?: string
+}
+
+export interface UsbStatus {
+  devices: UsbDevice[]
+  ready: boolean
+  reason?: string
 }
 
 export interface ImageRecord {
@@ -121,6 +138,7 @@ export interface RunRequest {
   labels?: string[]
   readOnly?: boolean
   init?: boolean
+  usb?: boolean
 }
 
 export interface FileEntry {

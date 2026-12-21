@@ -34,6 +34,13 @@
 - Vue 类型检查、生产构建、2 项服务状态测试和 8 项 Chrome 测试通过。浏览器回归使用模拟 API，覆盖 360px 和 1366px 视口、导航、创建、容器详情、操作确认、网络能力和 Kubernetes 查询。
 - 使用本机 CLI 确认 `system status` 返回 `unregistered` 且退出码为 1 时，控制台显示启动服务入口。运行中容器、PTY 和集群的实机记录来自此前验收，本轮未重跑这些集成场景。
 
+## USB 设备接入复验
+
+- 本次实测宿主为 Intel x86_64、macOS 26.7.3、Xcode 26.5。默认 Kata 内核未启用 USB，新增独立 `6.18.56-container-usb` 内核，普通容器继续沿用原配置。
+- `intel-preview` 的浏览器终端实测返回 `x86_64`。`usb-test` 的 Linux VHCI 提供 8 个 USB 2.0 与 8 个 USB 3.x 端口，合成设备通过真实 `container exec` 通道完成枚举、配置和断开。macOS 端已验证通过 IOKit 枚举外接设备。实体设备独占授权和实际数据传输尚待人工确认后验证。
+- GUI 增加接入、断开和运行容器时启用 USB 的操作，移除重复的 sysctl 原始值。13 项 Chrome 模拟接口测试通过。
+- [构建与离线恢复](../gui/usb/README.md) 固定了配置、镜像和包版本。已从独立离线包解压并校验输入，在无网络安装模式下编译两个助手、执行自测并核对 `olddefconfig`。尚未重复完整编译验证内核二进制一致性。
+
 ## 验收
 
 使用独立数据目录执行 `container system start`，用 `container run --rm --platform linux/amd64 alpine uname -m` 验证来宾输出 `x86_64`。随后验证默认联网、主机访问容器发布端口，以及 `container system stop` 和再次启动。每个里程碑通过后更新此文件并提交变更。

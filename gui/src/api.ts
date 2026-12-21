@@ -1,5 +1,5 @@
 import type { OperationId } from '../operations'
-import type { BuilderRecord, ClusterRecord, ContainerRecord, ContainerStats, DiskUsage, FileEntry, ImageRecord, MachineRecord, RunRequest, SystemOverview, VolumeRecord } from './types'
+import type { BuilderRecord, ClusterRecord, ContainerRecord, ContainerStats, DiskUsage, FileEntry, ImageRecord, MachineRecord, RunRequest, SystemOverview, UsbStatus, VolumeRecord } from './types'
 
 /** 从启动入口的 URL fragment 读取本地会话令牌，避免令牌出现在服务日志或页面请求中。 */
 export function sessionToken() {
@@ -26,6 +26,16 @@ export function fetchOverview() {
 /** 读取全部容器，包括已停止容器。 */
 export function fetchContainers() {
   return request<ContainerRecord[]>('/api/containers')
+}
+
+/** 读取 Mac 上的物理 USB 设备和接入服务状态。 */
+export function fetchUsbDevices() {
+  return request<UsbStatus>('/api/usb')
+}
+
+/** 只对用户已确认的单个设备和容器执行操作。 */
+export function updateUsbDevice(action: 'attach' | 'detach', payload: { id: string; container: string; confirmed: true }) {
+  return request<{ ok: true }>(`/api/usb/${action}`, { method: 'POST', body: JSON.stringify(payload) })
 }
 
 /** 读取本地镜像和平台信息。 */

@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { executeOperation, macOSMajorVersion, offlineStatus, runCLI } from './control.mjs'
 import { attachTerminal } from './terminal.mjs'
 import { hasSession, sessionURL } from './session.mjs'
+import { updateUsb, usbRunArguments, usbStatus } from './usb.mjs'
 
 const port = Number(process.env.CONTAINER_GUI_PORT ?? 4173)
 const appRoot = process.env.CONTAINER_APP_ROOT ?? ''
@@ -116,6 +117,7 @@ function normalizeContainer(item) {
     readOnly: configuration.readOnly,
     networks: status.networks ?? [],
     labels: configuration.labels ?? {},
+    usb: configuration.labels?.['io.container.usb'] === 'true',
   }
 }
 
@@ -206,8 +208,9 @@ async function queryResource(pathname) {
 }
 
 /** 生成容器运行命令，供 HTTP 服务卡片和创建表单复用。 */
-function runArgs(body) {
+async function runArgs(body) {
   const args = ['run']
+  if (body.usb === true) args.push(...await usbRunArguments(body.platform))
   if (body.detach) args.push('--detach')
   if (body.remove) args.push('--rm')
   if (body.readOnly) args.push('--read-only')
@@ -356,6 +359,10 @@ async function handleRequest(request, response) {
       return
     }
 
+    if (request.method === 'GET' && url.pathname === '/api/usb') {
+      sendJSON(response, 200, await usbStatus())
+      return
+    }
     if (request.method === 'GET' && url.pathname.startsWith('/api/containers/') && url.pathname.endsWith('/logs')) {
       const id = requireIdentifier(decodeURIComponent(url.pathname.split('/')[3]))
       const lines = url.searchParams.get('lines') ?? '200'
@@ -373,6 +380,10 @@ async function handleRequest(request, response) {
     const body = await readBody(request)
     if (request.method !== 'POST') throw new Error('method not allowed')
 
+    if (url.pathname === '/api/usb/attach' || url.pathname === '/api/usb/detach') {
+      sendJSON(response, 200, await updateUsb(url.pathname.split('/').at(-1), body))
+      return
+    }
     if (url.pathname === '/api/operations') {
       sendJSON(response, 200, { result: await executeOperation(body.id, body.values, body.confirmed) })
       return
@@ -391,7 +402,7 @@ async function handleRequest(request, response) {
       return
     }
     if (url.pathname === '/api/containers/run') {
-      sendJSON(response, 200, await runCLI(runArgs(body)))
+      sendJSON(response, 200, await runCLI(await runArgs(body)))
       return
     }
     if (url.pathname === '/api/containers/files/list') {

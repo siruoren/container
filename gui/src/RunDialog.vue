@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, useId, watch } from 'vue'
-import { Box, ChevronDown, Globe, Play, SlidersHorizontal } from '@lucide/vue'
-import { runContainer } from './api'
+import { Box, ChevronDown, Globe, Play, SlidersHorizontal, Usb } from '@lucide/vue'
+import { fetchUsbDevices, runContainer } from './api'
 import { splitArguments } from './args'
 import Modal from './Modal.vue'
 import type { RunRequest } from './types'
+import { useResource } from './workspaces/useResource'
 
 const props = defineProps<{ platform: string; images: string[]; image?: string; example?: boolean }>()
 const emit = defineEmits<{ close: []; completed: [message: string] }>()
@@ -22,7 +23,7 @@ const custom = reactive({
   image: props.image ?? '', name: '', platform: props.platform,
   publish: '', command: '', entrypoint: '', workdir: '',
   env: '', volumes: '', tmpfs: '', labels: '', cpus: '4', memory: '1g',
-  detach: true, remove: false, init: false, readOnly: false,
+  detach: true, remove: false, init: false, readOnly: false, usb: false,
 })
 const http = reactive({
   ...custom,
@@ -31,6 +32,13 @@ const http = reactive({
   command: `-c 'mkdir -p /www && printf "container-http\\n" >/www/index.html && exec python -u -m http.server 80 --directory /www'`,
 })
 const form = computed(() => example.value ? http : custom)
+const usb = useResource(fetchUsbDevices)
+const usbBlocked = computed(() => form.value.usb && (usb.pending || !usb.data?.ready))
+
+watch(() => form.value.usb, enabled => {
+  if (enabled) usb.refresh()
+  else usb.clear()
+})
 
 watch(port, (value, previous) => {
   if (http.name === `http-demo-${previous}`) http.name = `http-demo-${value}`
@@ -63,11 +71,12 @@ function buildRequest(): RunRequest {
     remove: input.remove,
     readOnly: input.readOnly,
     init: input.init,
+    usb: input.usb || undefined,
   }
 }
 
 async function submit() {
-  if (busy.value) return
+  if (busy.value || usbBlocked.value) return
   error.value = ''
   busy.value = true
   try {
@@ -128,7 +137,16 @@ async function submit() {
         <div class="run-checks">
           <label class="dialog-check"><input v-model="form.detach" type="checkbox" />后台运行</label>
           <label class="dialog-check"><input v-model="form.remove" type="checkbox" />退出后删除容器</label>
+          <label class="dialog-check"><input v-model="form.usb" type="checkbox" />启用 USB 支持</label>
         </div>
+        <template v-if="form.usb">
+          <p class="dialog-hint run-usb"><Usb :size="16" aria-hidden="true" />使用专用 Linux 内核（linux/amd64）。启动后，请在「设备与虚拟化」页手动接入 USB 设备。</p>
+          <p v-if="usb.pending" class="dialog-hint" role="status">正在检查 USB 支持…</p>
+          <div v-else-if="usbBlocked" class="notice error run-usb" role="alert">
+            <span>USB 支持尚未就绪。{{ usb.error || usb.data?.reason || '请检查 USB 服务和专用内核。' }}</span>
+            <button type="button" class="btn small" @click="usb.refresh()">重新检查</button>
+          </div>
+        </template>
         <p v-if="!form.detach" class="dialog-hint" role="status">前台运行会等待容器退出。长时间运行的服务建议使用后台模式。</p>
         <details ref="advanced" class="run-advanced" @invalid.capture="advanced && (advanced.open = true)">
           <summary>
@@ -172,7 +190,7 @@ async function submit() {
     </form>
     <template #footer>
       <button type="button" class="btn" :disabled="busy" @click="emit('close')">取消</button>
-      <button class="btn primary" type="submit" :form="formId" :disabled="busy" aria-live="polite">
+      <button class="btn primary" type="submit" :form="formId" :disabled="busy || usbBlocked" aria-live="polite">
         <Play :size="15" aria-hidden="true" />{{ busy ? '运行中…' : '创建并运行' }}
       </button>
     </template>
@@ -216,6 +234,8 @@ async function submit() {
 .run-address { display: grid; gap: 4px; padding-block: 4px; }
 .run-address code { font: 13px var(--mono); color: var(--accent); }
 .run-checks { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.run-usb { display: flex; gap: 8px; align-items: center; }
+.run-usb .btn { margin-left: auto; }
 .run-advanced { border-top: 1px solid var(--line); }
 .run-advanced summary { list-style: none; padding-top: 16px; }
 .run-advanced summary::-webkit-details-marker { display: none; }

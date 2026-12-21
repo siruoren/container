@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Cpu, Download, Monitor, Settings2, Terminal, Usb } from '@lucide/vue'
+import { Cpu, Download, Monitor, Settings2, Terminal } from '@lucide/vue'
 import { performOperation } from '../api'
 import { formatBytes } from '../format'
 import type { SystemOverview } from '../types'
 import RequestState from './RequestState.vue'
+import UsbDevices from './UsbDevices.vue'
 import { useResource, type WorkspaceEvents } from './useResource'
 
 const props = defineProps<{ view: 'commands' | 'devices'; overview: SystemOverview; refreshKey: number }>()
@@ -105,20 +106,11 @@ const hardware = computed(() => {
         <div><dt>物理内存</dt><dd>{{ hardware.memory }}</dd></div>
         <div><dt>推荐来宾</dt><dd>{{ hardware.guest }}</dd></div>
       </dl>
-      <RequestState :request="output">
-        <details v-if="output.data" class="panel-body">
-          <summary>查看 sysctl 探测结果</summary><pre>{{ output.data }}</pre>
-        </details>
-        <div v-else class="empty">未获取到硬件信息</div>
+      <RequestState v-if="!output.data" :request="output">
+        <div class="empty">未获取到硬件信息</div>
       </RequestState>
     </article>
-    <article class="panel">
-      <header class="panel-head"><div class="rw-heading"><Usb :size="18" /><h3>设备支持</h3></div></header>
-      <dl class="panel-body capabilities">
-        <div><dt>VirtIO-fs 文件共享</dt><dd>通过目录挂载让容器访问主机文件。</dd></div>
-        <div><dt>USB 直通</dt><dd>当前运行时未提供通用 USB 直通接口。</dd></div>
-      </dl>
-    </article>
+    <UsbDevices :refresh-key="refreshKey" :running="overview.status === 'running'" />
   </template>
 </template>
 
@@ -126,11 +118,4 @@ const hardware = computed(() => {
 .btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
 code { font-size: 12px; overflow-wrap: anywhere; }
 pre { margin: 0; font: 12px/1.8 var(--mono); max-height: 48vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-details { border-top: 1px solid var(--line); }
-summary { cursor: pointer; color: var(--accent); font-size: 13px; }
-details pre { margin-top: 12px; }
-.capabilities { display: grid; gap: 16px; margin: 0; }
-.capabilities div { display: flex; flex-wrap: wrap; gap: 6px; }
-.capabilities dt { flex: 0 1 165px; font-weight: 500; }
-.capabilities dd { margin: 0; color: var(--muted); }
 </style>
