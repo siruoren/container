@@ -1,4 +1,9 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+
+async function choose(field: Locator, value: string) {
+  await field.click()
+  await field.page().locator(`[role="option"][data-value="${value}"]`).click()
+}
 
 const containers = [
   { id: 'web-service', state: 'running', image: 'nginx:latest', architecture: 'amd64', cpus: 2, memory: 1073741824, ports: [{ hostPort: 8080, containerPort: 80 }] },
@@ -54,7 +59,7 @@ test('从概览进入容器、筛选、读取日志和文件，返回列表保�
   await expect(page.getByRole('button', { name: '运行中', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
 
-test('快速跳转、镜像运行与 HTTP 模板使用独立参数', async ({ page }) => {
+test('镜像行进入普通创建，端口、环境变量和挂载由结构化控件生成', async ({ page }) => {
   const writes = await open(page)
   await page.getByRole('heading', { name: '运行概览' }).waitFor()
   await page.keyboard.press('Control+k')
@@ -63,11 +68,40 @@ test('快速跳转、镜像运行与 HTTP 模板使用独立参数', async ({ pa
   await input.press('Enter')
   await page.getByRole('button', { name: '运行 nginx:latest' }).click()
   await expect(page.getByPlaceholder('选择本地镜像或输入镜像引用')).toHaveValue('nginx:latest')
-  await page.getByRole('button', { name: 'HTTP 示例', exact: true }).click()
-  await page.getByLabel('主机端口').fill('18444')
-  await page.getByRole('dialog').locator('button[type=submit]').click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  expect(writes).toMatchObject([{ path: 'containers/run', body: { image: 'python:3.12-slim', publish: ['127.0.0.1:18444:80'], platform: 'linux/amd64' } }])
+  const form = page.getByRole('dialog')
+  await expect(form.getByText(/HTTP 示例/)).toHaveCount(0)
+  await form.getByText('添加端口', { exact: true }).click()
+  await form.getByLabel('主机端口').fill('18080')
+  await form.getByLabel('容器端口').fill('80')
+  await choose(form.getByLabel('协议', { exact: true }), 'udp')
+  await form.getByText('环境变量', { exact: true }).click()
+  await form.getByRole('button', { name: '添加环境变量' }).click()
+  await form.getByLabel('变量名', { exact: true }).fill('MODE')
+  await form.getByLabel('变量值', { exact: true }).fill('a=b')
+  await form.getByText('存储挂载', { exact: true }).click()
+  await form.getByRole('button', { name: '添加挂载' }).click()
+  await choose(form.getByLabel('存储卷', { exact: true }), 'app-data')
+  await form.getByLabel('容器路径', { exact: true }).fill('/data')
+  await choose(form.getByLabel('访问权限', { exact: true }), 'ro')
+  await form.getByRole('button', { name: '创建并运行' }).click()
+  await expect(form).toHaveCount(0)
+  expect(writes).toMatchObject([{ path: 'containers/run', body: { image: 'nginx:latest', publish: ['127.0.0.1:18080:80/udp'], env: ['MODE=a=b'], volumes: ['app-data:/data:ro'] } }])
+})
+
+test('HTTP 示例仅从容器的更多操作进入，限制为本机并显示完成链接', async ({ page }) => {
+  const writes = await open(page)
+  await expect(page.getByText(/HTTP 示例/)).toHaveCount(0)
+  await go(page, '容器')
+  await page.getByLabel('容器管理操作').click()
+  await page.getByRole('button', { name: '运行 HTTP 示例', exact: true }).click()
+  const form = page.getByRole('dialog')
+  await expect(form.locator('input')).toHaveCount(1)
+  await form.getByLabel('主机端口').fill('8080')
+  await expect(form.getByRole('button', { name: '启动示例' })).toBeDisabled()
+  await form.getByLabel('主机端口').fill('18444')
+  await form.getByRole('button', { name: '启动示例' }).click()
+  await expect(form.getByRole('link', { name: '打开网页' })).toHaveAttribute('href', 'http://127.0.0.1:18444/')
+  expect(writes).toMatchObject([{ path: 'containers/run', body: { image: 'busybox:1.37.0-musl', publish: ['127.0.0.1:18444:80'], platform: 'linux/amd64', remove: true } }])
 })
 
 test('删除要确认，清理操作按目标预填并要求勾选确认', async ({ page }) => {

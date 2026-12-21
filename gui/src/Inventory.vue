@@ -25,7 +25,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   operation: [id: OperationId, values?: Record<string, string>]
   remove: [id: string]
-  run: [image?: string, example?: boolean]
+  run: [image?: string]
+  http: []
   pull: []
   completed: [message: string]
   failed: [message: string]
@@ -80,7 +81,7 @@ function create() {
             <button @click="emit('operation', 'imagePrune')"><BrushCleaning />清理闲置镜像</button>
           </template>
           <template v-else-if="view === 'containers'">
-            <button @click="emit('run', undefined, true)"><Globe />部署 HTTP 示例</button>
+            <button @click="emit('http')"><Globe />运行 HTTP 示例</button>
             <button @click="emit('operation', 'prune')"><BrushCleaning />清理已停止的容器</button>
           </template>
           <button v-else @click="emit('operation', 'volumePrune')"><BrushCleaning />清理闲置卷</button>

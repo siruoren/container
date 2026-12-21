@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Database, Plus, Search, Trash2, Waypoints } from '@lucide/vue'
 import { fetchClusters, performOperation } from '../api'
+import SelectField from '../SelectField.vue'
 import RequestState from './RequestState.vue'
 import { useResource, type WorkspaceEvents } from './useResource'
 
@@ -29,6 +30,7 @@ const emit = defineEmits<WorkspaceEvents>()
 const cluster = ref('')
 const namespace = ref('default')
 const clusters = useResource(fetchClusters, () => props.refreshKey)
+const clusterOptions = computed(() => (clusters.data ?? []).map(({ name }) => ({ value: name, label: name })))
 const objects = useResource(async () => {
   const scope = { cluster: cluster.value, namespace: namespace.value.trim() }
   const { result } = await performOperation(props.kind, scope)
@@ -85,9 +87,7 @@ watch(() => clusters.updatedAt, () => {
     <RequestState :request="clusters" empty="创建本地集群后即可查询资源">
       <form class="panel-body scope" @submit.prevent="query">
         <label>集群
-          <select v-model="cluster" :disabled="clusters.pending" @change="query">
-            <option v-for="item in clusters.data" :key="item.name" :value="item.name">{{ item.name }}</option>
-          </select>
+          <SelectField v-model="cluster" aria-label="集群" :options="clusterOptions" :disabled="clusters.pending" @change="query" />
         </label>
         <label>命名空间<input v-model="namespace" required autocomplete="off" placeholder="default" spellcheck="false" /></label>
         <button class="btn primary" :disabled="clusters.pending || objects.pending || !cluster || !namespace.trim()"><Search :size="15" />{{ objects.pending ? '查询中…' : '查询' }}</button>
@@ -135,7 +135,7 @@ watch(() => clusters.updatedAt, () => {
 <style scoped>
 .scope { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; align-items: end; gap: 12px; }
 .scope label { display: grid; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
-.scope select, .scope input { width: 100%; min-width: 0; }
+.scope input { width: 100%; min-width: 0; }
 .phase { white-space: normal; }
 @container workspace (max-width: 490px) {
   .scope { grid-template-columns: minmax(0, 1fr); }

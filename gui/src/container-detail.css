@@ -29,7 +29,6 @@
 .cd-head h3 .muted, .cd-head .actions .muted, .cd-tools, .cd-check, .cd-session { font-size: 12px; font-weight: 400; }
 .cd-head h3 .muted { margin-left: 4px; }
 .cd-check { color: var(--muted); cursor: pointer; white-space: nowrap; }
-.cd-check input[type='checkbox'] { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
 .cd-tabs { display: flex; align-items: stretch; gap: 18px; border-bottom: 1px solid var(--line); }
 .cd-tabs button, .cd-crumbs button, button.cd-file-name {
   background: none;

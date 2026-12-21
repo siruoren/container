@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Activity, HardDrive, ScrollText, Search } from '@lucide/vue'
 import { fetchAllStats, fetchDisk } from '../api'
 import { byteRatio, formatBytes, formatRatio } from '../format'
+import SelectField from '../SelectField.vue'
 import RequestState from './RequestState.vue'
 import { useResource, type WorkspaceEvents } from './useResource'
 
@@ -12,6 +13,11 @@ const stats = useResource(async () => (await fetchAllStats()) ?? [], () => props
 const disk = useResource(fetchDisk, () => props.refreshKey)
 const filter = ref('')
 const order = ref<'id' | 'cpuUtilization' | 'memoryUsageBytes'>('id')
+const orders = [
+  { value: 'id', label: '按名称排序' },
+  { value: 'cpuUtilization', label: 'CPU 从高到低' },
+  { value: 'memoryUsageBytes', label: '内存从高到低' },
+] as const
 const visible = computed(() => {
   const key = order.value
   const term = filter.value.trim().toLowerCase()
@@ -53,11 +59,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
     <RequestState :request="stats" empty="暂无活动容器">
       <div class="panel-body filters">
         <label><Search :size="15" /><input v-model="filter" type="search" aria-label="筛选容器" placeholder="筛选容器" /></label>
-        <select v-model="order" aria-label="容器排序">
-          <option value="id">按名称排序</option>
-          <option value="cpuUtilization">CPU 从高到低</option>
-          <option value="memoryUsageBytes">内存从高到低</option>
-        </select>
+        <SelectField v-model="order" class="sort" aria-label="容器排序" :options="orders" />
       </div>
       <div v-if="visible.length" class="table-scroll">
         <table class="rw-table" aria-label="容器资源使用">
@@ -110,9 +112,12 @@ onBeforeUnmount(() => window.clearInterval(timer))
 .sync { font-size: 12px; }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; padding-block: 14px; }
 .filters label { flex: 1 1 180px; min-width: 0; position: relative; }
-.filters svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.filters label svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); }
 .filters input { width: 100%; padding-left: 32px; }
-.filters select { width: auto; }
+.filters :deep(.sort) { width: 148px; }
+@container workspace (max-width: 380px) {
+  .filters :deep(.sort) { width: 100%; }
+}
 .meter { width: 100%; display: flex; height: 5px; margin-top: 8px; background: var(--line); overflow: hidden; border-radius: 6px; }
 .meter span { background: var(--accent); }
 .usage { width: 100%; }

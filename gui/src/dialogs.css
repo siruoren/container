@@ -76,7 +76,7 @@ body:has(.gui-modal[open]) {
   font-weight: 550;
 }
 
-.dialog-field :is(input, textarea, select) {
+.dialog-field :is(input:not([type='checkbox'], [type='radio']), textarea) {
   width: 100%;
   min-width: 0;
   font-weight: 400;
@@ -93,13 +93,7 @@ body:has(.gui-modal[open]) {
   cursor: pointer;
 }
 
-.dialog-check input[type='checkbox'] {
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  flex: none;
-  accent-color: var(--accent);
-}
+.dialog-check:has(input:disabled) { color: var(--muted); cursor: not-allowed; }
 
 .gui-modal .notice { margin: 0; white-space: pre-wrap; }
 .gui-modal :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ArrowRight, ArrowUpRight, Box, Globe, HardDrive, Layers, Plus, Server } from '@lucide/vue'
+import { ArrowRight, ArrowUpRight, Box, HardDrive, Layers, Plus, Server } from '@lucide/vue'
 import { fetchDisk } from './api'
 import HostArt from './HostArt.vue'
 import { formatBytes } from './format'
@@ -16,7 +16,7 @@ const props = defineProps<{
   volumes: number
   refreshKey: number
 }>()
-const emit = defineEmits<{ navigate: [view: View, id?: string], run: [example?: boolean] }>()
+const emit = defineEmits<{ navigate: [view: View, id?: string], run: [] }>()
 const running = computed(() => props.containers.filter(isRunning).length)
 const recent = computed(() => [...props.containers].sort((a, b) =>
   (Date.parse(b.created || '') || 0) - (Date.parse(a.created || '') || 0)
@@ -59,10 +59,7 @@ onUnmounted(() => window.clearInterval(timer))
 <template>
   <header class="page-title">
     <h1>运行概览</h1>
-    <div class="actions">
-      <button class="btn" @click="emit('run', true)"><Globe />部署 HTTP 示例</button>
-      <button class="btn primary" @click="emit('run')"><Plus />新建容器</button>
-    </div>
+    <button class="btn primary" @click="emit('run')"><Plus />新建容器</button>
   </header>
   <div class="stack">
     <section class="overview-metrics" aria-label="资源概况">

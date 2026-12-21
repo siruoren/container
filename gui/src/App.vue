@@ -16,6 +16,7 @@ import QuickJump from './QuickJump.vue'
 import { useRuntime } from './useRuntime'
 
 const RunDialog = defineAsyncComponent(() => import('./RunDialog.vue'))
+const HttpExampleDialog = defineAsyncComponent(() => import('./HttpExampleDialog.vue'))
 const OperationDialog = defineAsyncComponent(() => import('./OperationDialog.vue'))
 const ResourceWorkspace = defineAsyncComponent(() => import('./ResourceWorkspace.vue'))
 const DockerWorkspace = defineAsyncComponent(() => import('./workspaces/DockerWorkspace.vue'))
@@ -96,7 +97,8 @@ function completed(message: string) {
 }
 type Dialog =
   | { type: 'jump' }
-  | { type: 'run', image?: string, example?: boolean }
+  | { type: 'run', image?: string }
+  | { type: 'http' }
   | { type: 'operation', id: OperationId, values?: Record<string, string> }
   | { type: 'pull' }
   | { type: 'remove', view: InventoryView, target: string }
@@ -119,8 +121,8 @@ function close() {
 function operation(id: OperationId, values?: Record<string, string>) {
   dialog.value = { type: 'operation', id, values }
 }
-function launch(image?: string, example?: boolean) {
-  dialog.value = { type: 'run', image, example }
+function launch(image?: string) {
+  dialog.value = { type: 'run', image }
 }
 async function start() {
   busy.value = true
@@ -219,9 +221,9 @@ async function submit() {
             <button class="btn primary" :disabled="busy" @click="start"><LoaderCircle v-if="busy" class="spin" /><CirclePower v-else />{{ busy ? '正在启动…' : '启动服务' }}</button>
           </div>
         </section>
-        <Overview v-else-if="current === 'overview'" :overview="overview" :system-version="systemVersion" :containers="containers" :images="images.length" :volumes="volumes.length" :refresh-key="refreshKey" @navigate="navigate" @run="launch(undefined, $event)" />
+        <Overview v-else-if="current === 'overview'" :overview="overview" :system-version="systemVersion" :containers="containers" :images="images.length" :volumes="volumes.length" :refresh-key="refreshKey" @navigate="navigate" @run="launch()" />
         <Inventory v-else-if="inventory" :key="inventory + search" :view="inventory" :containers="containers" :images="images" :volumes="volumes" :selected="selected" :tab="tab" :search="search"
-          @run="launch" @inspect="(id, initial) => navigate('containers', id, initial)" @operation="operation" @pull="dialog = { type: 'pull' }"
+          @run="launch" @http="dialog = { type: 'http' }" @inspect="(id, initial) => navigate('containers', id, initial)" @operation="operation" @pull="dialog = { type: 'pull' }"
           @remove="target => { if (inventory) dialog = { type: 'remove', view: inventory, target } }" @completed="completed" @failed="failure = $event" />
         <template v-else>
           <header class="page-title"><h1>{{ page.name }}</h1></header>
@@ -233,7 +235,9 @@ async function submit() {
     <div v-if="notice" role="status" class="toast"><CheckCircle2 :size="17" />{{ notice }}</div>
   </div>
   <QuickJump v-if="dialog?.type === 'jump'" :containers="containers.map(c => c.id)" :images="imageNames" :volumes="volumes.map(volumeName)" @close="close" @jump="(view, target) => { close(); navigate(view, target) }" />
-  <RunDialog v-else-if="dialog?.type === 'run'" :platform="platform" :images="imageNames" :image="dialog.image" :example="dialog.example" @close="close" @completed="close(); navigate('containers'); completed($event)" />
+  <RunDialog v-else-if="dialog?.type === 'run'" :platform="platform" :images="imageNames" :image="dialog.image"
+    :names="containers.map(c => c.id)" :volumes="volumes.map(volumeName).filter(Boolean)" @close="close" @completed="close(); navigate('containers'); completed($event)" />
+  <HttpExampleDialog v-else-if="dialog?.type === 'http'" :platform="platform" :containers="containers" @close="close" @started="refresh()" />
   <OperationDialog v-else-if="dialog?.type === 'operation'" :id="dialog.id" :values="dialog.values" :custom-networks="customNetworks" @completed="completed" @close="close" />
   <Modal v-else-if="dialog" :title="title" :busy="busy" @close="close">
     <form id="resource-action" class="stack" @submit.prevent="submit">

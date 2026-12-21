@@ -12,6 +12,8 @@
   --danger: #be334a;
   --warning: #a45b08;
   --solid: #514bd9;
+  --control-off: #78839c;
+  --control-on: var(--solid);
   --red: #c93349;
   --mono: 'SF Mono', Menlo, Consolas, monospace;
   --shadow: 0 2px 3px #16285804, 0 4px 12px #16285803;
@@ -30,6 +32,8 @@
   --ink: #ecf0ff;
   --muted: #a2aec9;
   --accent: #aaa9ff;
+  --control-off: #73819e;
+  --control-on: #7065df;
   --accent-soft: #2e3057;
   --success: #55d8ac;
   --danger: #ff91a2;
@@ -39,15 +43,39 @@
 * { box-sizing: border-box; }
 body, h1, h2, h3, h4, p, pre, dl, dd { margin: 0; }
 body { color: var(--ink); background: var(--bg); }
-button, input, textarea, select { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button { padding: 0; border: 0; background: transparent; cursor: pointer; }
-button:disabled, input:disabled, select:disabled { opacity: .52; cursor: not-allowed; }
+button:disabled, input:disabled { opacity: .52; cursor: not-allowed; }
 :focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 54%, transparent); outline-offset: 3px; }
-:is(input:not([type='checkbox'], [type='radio'], [type='file']), select, textarea):not(.xterm-helper-textarea) {
+:is(input:not([type='checkbox'], [type='radio'], [type='file']), textarea):not(.xterm-helper-textarea) {
   min-width: 0; max-width: 100%; padding: 8px 11px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--panel); font-size: 13px;
 }
-input[type='checkbox'], input[type='radio'] { accent-color: var(--accent); }
+/* 保留原生表单语义和键盘操作，高对比度模式使用系统指示器。 */
+@media not (forced-colors: active) {
+  input:is([type='checkbox'], [type='radio']):not(:where(.run-switches *)) {
+    appearance: none; flex: none; display: inline-grid; place-content: center; vertical-align: middle;
+    width: 16px; height: 16px; margin: 0; padding: 0; border-radius: 5px;
+    border: 1px solid var(--control-off);
+    background: var(--panel); color: white; transition: border-color .15s, background .15s, box-shadow .15s;
+    &:enabled { cursor: pointer; }
+    &:enabled:hover { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    &:checked, &:indeterminate:is([type='checkbox']) { background: var(--control-on); border-color: var(--control-on); }
+    &::before { content: ''; transform: scale(0); transition: transform .13s; }
+    &:checked::before { transform: scale(1); }
+    &[type='checkbox']::before {
+      width: 10px; height: 8px; background: currentColor;
+      clip-path: polygon(0 45%, 13% 28%, 39% 61%, 86% 0, 100% 17%, 39% 96%);
+    }
+    &[type='checkbox']:indeterminate::before { height: 2px; clip-path: none; transform: scale(1); }
+    &[type='radio'] { border-radius: 50%; }
+    &[type='radio']::before { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  }
+}
+@media (forced-colors: active) {
+  :is(input:not(.xterm-helper-textarea), textarea, button):focus-visible,
+  [role='option'].active { outline: 2px solid Highlight !important; outline-offset: -2px; }
+}
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
 textarea { resize: vertical; }
 h1, h2, h3 { font-weight: 630; line-height: 1.4; }
