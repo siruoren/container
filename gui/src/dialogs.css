@@ -1,0 +1,115 @@
+html:has(.gui-modal[open]),
+body:has(.gui-modal[open]) {
+  overflow: hidden;
+}
+
+.gui-modal {
+  --dialog-padding: 24px;
+  --dialog-margin: 32px;
+  width: 520px;
+  max-width: calc(100% - var(--dialog-margin));
+  max-height: calc(100dvh - var(--dialog-margin));
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  box-shadow: 0 24px 80px rgb(10 18 44 / 24%);
+  background: var(--panel);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gui-modal[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.gui-modal-wide { width: 724px; }
+.gui-modal::backdrop { background: rgb(12 18 37 / 46%); }
+
+.gui-modal-header,
+.gui-modal-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px var(--dialog-padding);
+}
+
+.gui-modal-header {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+
+.gui-modal-header h2 { margin: 0; font-size: 18px; line-height: 1.4; }
+.gui-modal-header .btn { flex-shrink: 0; }
+.gui-modal-footer {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+}
+
+.gui-modal-body {
+  min-width: 0;
+  padding: 20px var(--dialog-padding);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 20px;
+}
+
+.dialog-form,
+.dialog-fields {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 16px;
+}
+
+.dialog-field {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.dialog-field :is(input, textarea, select) {
+  width: 100%;
+  min-width: 0;
+  font-weight: 400;
+}
+
+.dialog-field textarea { resize: vertical; line-height: 1.5; }
+.dialog-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; font-weight: 400; }
+
+.dialog-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.dialog-check input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.gui-modal .notice { margin: 0; white-space: pre-wrap; }
+.gui-modal :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 560px), (max-height: 480px) {
+  .gui-modal {
+    --dialog-padding: 16px;
+    --dialog-margin: 16px;
+    border-radius: 12px;
+  }
+  .gui-modal-header, .gui-modal-footer { padding-block: 10px; }
+  .gui-modal-body { padding-block: 16px; }
+}

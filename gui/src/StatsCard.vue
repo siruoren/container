@@ -1,86 +1,116 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { byteRatio, formatBytes, formatRatio } from './format'
+import { computed, ref, watch } from 'vue'
+import { Activity, Cpu, HardDrive, MemoryStick, Network, RefreshCw, Workflow } from '@lucide/vue'
+import { fetchAllStats, fetchContainerStats } from './api'
+import { formatBytes, formatRatio } from './format'
 import type { ContainerStats } from './types'
 
-const props = defineProps<{ id?: string; compact?: boolean; autoPoll?: boolean }>()
-const stats = ref<ContainerStats | null>(null)
-const history = ref<Array<{ cpu: number; memory: number }>>([])
+const props = withDefaults(defineProps<{ id?: string; compact?: boolean; autoPoll?: boolean }>(), { autoPoll: true })
+const history = ref<Array<{ stats: ContainerStats; time: string }>>([])
+const current = computed(() => history.value.at(-1))
+const stats = computed(() => current.value?.stats)
+const busy = ref(false)
 const error = ref('')
-const lastUpdated = ref('')
-let timer: number | undefined
+const polling = ref(props.autoPoll)
+let generation = 0
 
-/** 读取容器统计并更新 CPU、内存和 I/O 数值与趋势。 */
+const charts = computed(() => {
+  const samples = history.value
+  const limit = stats.value?.memoryLimitBytes
+  const memory = stats.value?.memoryUsageBytes
+  // CPU 按单核计，超过一个核心时同步扩展纵轴。
+  const cpuMax = Math.max(1, ...samples.map(({ stats }) => Math.ceil(stats.cpuUtilization ?? 0)))
+  const memoryMax = Math.max(limit || 0, ...samples.map(({ stats }) => stats.memoryUsageBytes ?? 0))
+  return [
+    { key: 'cpuUtilization', title: 'CPU 使用率', icon: Cpu, format: formatRatio, max: cpuMax, subtitle: '100% 表示占满一个核心' },
+    { key: 'memoryUsageBytes', title: '内存占用', icon: MemoryStick, format: formatBytes, max: memoryMax,
+      subtitle: limit ? `上限 ${formatBytes(limit)}${memory == null ? '' : ` · 已用 ${formatRatio(memory / limit)}`}` : '未提供内存上限' },
+  ] as const
+})
+const metrics = computed(() => {
+  const sample = stats.value
+  const seconds = sample?.cpuUsageUsec == null ? '—' : `${(sample.cpuUsageUsec / 1e6).toFixed(1)} s`
+  return [
+    { title: '进程与计算', icon: Workflow, rows: [['进程数', sample?.numProcesses ?? '—'], ['累计 CPU 时间', seconds]] },
+    { title: '网络流量', icon: Network, rows: [['接收', formatBytes(sample?.networkRxBytes)], ['发送', formatBytes(sample?.networkTxBytes)]] },
+    { title: '块设备 I/O', icon: HardDrive, rows: [['读取', formatBytes(sample?.blockReadBytes)], ['写入', formatBytes(sample?.blockWriteBytes)]] },
+  ]
+})
+
 async function load() {
+  if (busy.value) return
+  const request = generation
+  busy.value = true
   try {
-    const path = props.id ? `/api/containers/${encodeURIComponent(props.id)}/stats` : '/api/stats'
-    const response = await fetch(path, { headers: { authorization: `Bearer ${location.hash.replace(/^#/, '')}` } })
-    const payload = await response.json() as ContainerStats[] | { error?: string } | null
-    if (!response.ok) throw new Error((payload as { error?: string })?.error ?? `统计读取失败 (${response.status})`)
-    const list = Array.isArray(payload) ? payload : []
-    const next = props.id ? list.find((item) => item.id === props.id) ?? list[0] ?? null : list[0] ?? null
-    stats.value = next
-    error.value = ''
-    lastUpdated.value = new Date().toLocaleTimeString()
+    const list = props.id ? await fetchContainerStats(props.id) : await fetchAllStats()
+    if (request !== generation) return
+    const next = props.id ? list?.find(item => item.id === props.id) : list?.[0]
+    if (next?.id !== stats.value?.id) history.value = []
     if (next) {
-      history.value = [...history.value.slice(-29), {
-        cpu: Math.min(100, (next.cpuUtilization ?? 0) * 100),
-        memory: byteRatio(next.memoryUsageBytes, next.memoryLimitBytes) * 100,
-      }]
-    } else {
-      history.value = []
+      history.value.push({ stats: next, time: new Date().toLocaleTimeString() })
+      if (history.value.length > 30) history.value.shift()
     }
+    error.value = ''
   } catch (failure) {
-    error.value = failure instanceof Error ? failure.message : String(failure)
+    if (request === generation) error.value = failure instanceof Error ? failure.message : String(failure)
+  } finally {
+    if (request === generation) busy.value = false
   }
 }
 
-/** 清理轮询定时器。 */
-function stopPolling() {
-  if (timer) window.clearInterval(timer)
-  timer = undefined
-}
-
-/** 先立即读取一次，再按需启动周期刷新。 */
-function startPolling() {
-  stopPolling()
+watch(() => props.id, (_, __, onCleanup) => {
+  history.value = []
+  error.value = ''
+  busy.value = false
   load()
-  if (props.autoPoll !== false) timer = window.setInterval(load, 5000)
-}
-
-watch(() => props.id, startPolling)
-onMounted(startPolling)
-onUnmounted(stopPolling)
+  onCleanup(() => { generation++ })
+}, { immediate: true })
+watch(() => props.autoPoll, enabled => { polling.value = enabled })
+watch(polling, (enabled, _, onCleanup) => {
+  if (!enabled) return
+  const timer = window.setInterval(() => { if (!document.hidden) load() }, 5000)
+  onCleanup(() => window.clearInterval(timer))
+}, { immediate: true })
 </script>
 
 <template>
-  <div class="stats-card" :class="{ compact }">
-    <div class="stats-head">
-      <span class="eyebrow">{{ id ? `STATS · ${id}` : 'ALL RUNNING CONTAINERS' }}</span>
-      <button class="small-button" @click="load">刷新</button>
+  <section class="panel cd-stats" :class="{ 'cd-compact': compact }">
+    <div class="panel-head cd-head">
+      <h3><Activity :size="17" />资源统计<span v-if="!id && stats" class="muted">{{ stats.id }}</span></h3>
+      <div class="actions">
+        <label class="cd-check"><input v-model="polling" type="checkbox" />每 5 秒刷新</label>
+        <button class="btn small" :disabled="busy" @click="load"><RefreshCw :size="14" :class="{ 'cd-spin': busy }" />刷新</button>
+      </div>
     </div>
-    <p v-if="error" class="notice error" role="alert">{{ error }}</p>
-    <template v-else-if="stats">
-      <div class="stats-grid">
-        <div><span>CPU</span><strong>{{ formatRatio(stats.cpuUtilization) }}</strong></div>
-        <div><span>内存</span><strong>{{ formatBytes(stats.memoryUsageBytes) }}</strong><small>/ {{ formatBytes(stats.memoryLimitBytes) }}</small></div>
-        <div><span>进程</span><strong>{{ stats.numProcesses ?? '—' }}</strong></div>
-        <div><span>网络 RX / TX</span><strong>{{ formatBytes(stats.networkRxBytes) }} / {{ formatBytes(stats.networkTxBytes) }}</strong></div>
-        <div><span>块 I/O 读 / 写</span><strong>{{ formatBytes(stats.blockReadBytes) }} / {{ formatBytes(stats.blockWriteBytes) }}</strong></div>
-        <div><span>CPU 累计</span><strong>{{ ((stats.cpuUsageUsec ?? 0) / 1e6).toFixed(1) }} s</strong></div>
-      </div>
-      <div class="meter-row">
-        <label>内存占用 <span>{{ formatBytes(stats.memoryUsageBytes) }}</span></label>
-        <div class="meter"><span class="meter-fill orange" :style="{ width: `${byteRatio(stats.memoryUsageBytes, stats.memoryLimitBytes) * 100}%` }"></span></div>
-      </div>
-      <div v-if="history.length > 1" class="spark-chart" aria-label="CPU 与内存趋势">
-        <div class="spark-bars">
-          <span v-for="(point, index) in history" :key="index" class="spark-bar" :style="{ height: `${Math.max(4, point.cpu)}%` }" :title="`CPU ${point.cpu.toFixed(1)}%`"></span>
+    <div class="panel-body cd-stat-body">
+      <p v-if="error" role="alert" class="notice error">{{ error }}</p>
+      <template v-if="stats">
+        <div class="cd-charts">
+          <div v-for="chart in charts" :key="chart.key" class="cd-chart" :class="{ 'cd-memory': chart.key === 'memoryUsageBytes' }">
+            <h4><component :is="chart.icon" :size="17" />{{ chart.title }}</h4>
+            <strong>{{ chart.format(stats[chart.key]) }}</strong>
+            <span class="muted">{{ chart.subtitle }}</span>
+            <div v-if="!compact" class="cd-plot" :aria-label="`${chart.title}趋势`" role="img">
+              <span class="cd-scale">{{ chart.max ? chart.format(chart.max) : '—' }}</span>
+              <div class="cd-samples">
+                <div v-for="({ stats: sample, time }, index) in history" :key="index"
+                  :title="`${time} · ${chart.format(sample[chart.key])}`">
+                  <span v-if="sample[chart.key] != null" :style="{ height: `${((sample[chart.key] ?? 0) / (chart.max || 1)) * 100}%` }"></span>
+                </div>
+              </div>
+              <span class="cd-scale">0</span>
+            </div>
+          </div>
         </div>
-        <small>最近 {{ history.length }} 次采样 · {{ lastUpdated }}</small>
-      </div>
-      <small v-else class="muted">刷新后显示趋势。</small>
-    </template>
-    <p v-else class="muted">没有运行中的容器可供统计。</p>
-  </div>
+        <div class="cd-metrics">
+          <div v-for="metric in metrics" :key="metric.title">
+            <h4><component :is="metric.icon" :size="16" />{{ metric.title }}</h4>
+            <dl><div v-for="[label, value] in metric.rows" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div></dl>
+          </div>
+        </div>
+        <div class="cd-tools muted"><span>最近 {{ history.length }} 次采样</span><span>更新于 {{ current?.time }}</span></div>
+      </template>
+      <div v-else-if="!error" class="cd-empty" role="status"><Activity :size="26" />{{ busy ? '正在采集资源数据…' : '暂无统计数据' }}</div>
+    </div>
+  </section>
 </template>
