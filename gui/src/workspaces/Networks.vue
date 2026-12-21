@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Globe, Info, Network, Plus, Trash2 } from '@lucide/vue'
-import { fetchDNS, fetchNetworks } from '../api'
+import { Info, Network, Plus, Trash2 } from '@lucide/vue'
+import { fetchNetworks } from '../api'
+import LocalDNS from './LocalDNS.vue'
 import RequestState from './RequestState.vue'
 import { useResource, type WorkspaceEvents } from './useResource'
 
@@ -12,7 +13,6 @@ interface NetworkRecord {
 
 const props = defineProps<{ refreshKey: number; customNetworks: boolean }>()
 const emit = defineEmits<WorkspaceEvents>()
-const dns = useResource(async () => (await fetchDNS()).filter((domain): domain is string => typeof domain === 'string'), () => props.refreshKey)
 const networks = useResource(async () => {
   if (!props.customNetworks) return []
   const rows = await fetchNetworks() as NetworkRecord[]
@@ -59,20 +59,9 @@ const networks = useResource(async () => {
       <p class="rw-note"><Info :size="16" />macOS 15 支持默认 NAT 和本地 DNS。自定义网络需要 macOS 26 或更高版本。</p>
     </div>
   </article>
-  <article class="panel" :aria-busy="dns.pending">
-    <header class="panel-head">
-      <div class="rw-heading"><Globe :size="18" /><h3>本地 DNS 域名</h3><span v-if="dns.data" class="badge">{{ dns.data.length }}</span></div>
-    </header>
-    <RequestState :request="dns" empty="尚未配置本地域名">
-      <ul class="panel-body domains">
-        <li v-for="domain in dns.data" :key="domain" class="mono">{{ domain }}</li>
-      </ul>
-    </RequestState>
-  </article>
+  <LocalDNS :refresh-key="props.refreshKey" />
 </template>
 
 <style scoped>
 .rw-note { margin-top: 12px; }
-.domains { display: flex; gap: 10px; flex-wrap: wrap; list-style: none; margin: 0; }
-.domains li { border-radius: 6px; background: var(--soft); padding: 6px 10px; overflow-wrap: anywhere; }
 </style>
