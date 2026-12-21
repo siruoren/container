@@ -14,9 +14,11 @@ import { groups, pages, type DetailTab, type InventoryView, type View } from './
 import Overview from './Overview.vue'
 import QuickJump from './QuickJump.vue'
 import { useRuntime } from './useRuntime'
+import { useMachineCreation } from './useMachineCreation'
 
 const RunDialog = defineAsyncComponent(() => import('./RunDialog.vue'))
 const HttpExampleDialog = defineAsyncComponent(() => import('./HttpExampleDialog.vue'))
+const MachineDialog = defineAsyncComponent(() => import('./MachineDialog.vue'))
 const OperationDialog = defineAsyncComponent(() => import('./OperationDialog.vue'))
 const ResourceWorkspace = defineAsyncComponent(() => import('./ResourceWorkspace.vue'))
 const DockerWorkspace = defineAsyncComponent(() => import('./workspaces/DockerWorkspace.vue'))
@@ -99,11 +101,28 @@ type Dialog =
   | { type: 'jump' }
   | { type: 'run', image?: string }
   | { type: 'http' }
+  | { type: 'machine' }
   | { type: 'operation', id: OperationId, values?: Record<string, string> }
   | { type: 'pull' }
   | { type: 'remove', view: InventoryView, target: string }
   | { type: 'stop' }
 const dialog = ref<Dialog>()
+const machineTarget = ref<{ id: string; terminal: boolean }>()
+const { job, create, clear: clearJob, initialValues } = useMachineCreation(() => { void refresh() })
+const creationStage = computed(() => job.value?.steps.find(step => step.status === 'running')?.label || '正在提交创建请求')
+function closeCreation() {
+  if (job.value?.status !== 'running') {
+    clearJob()
+    initialValues.value = undefined
+  }
+  close()
+}
+function openCreated(terminal: boolean) {
+  if (!job.value?.created) return
+  machineTarget.value = { id: job.value.name, terminal }
+  navigate('machines')
+  closeCreation()
+}
 const busy = ref(false)
 const dialogError = ref('')
 const reference = ref('')
@@ -119,7 +138,7 @@ function close() {
   dialogError.value = ''
 }
 function operation(id: OperationId, values?: Record<string, string>) {
-  dialog.value = { type: 'operation', id, values }
+  dialog.value = id === 'machineCreate' ? { type: 'machine' } : { type: 'operation', id, values }
 }
 function launch(image?: string) {
   dialog.value = { type: 'run', image }
@@ -209,6 +228,12 @@ async function submit() {
       <main id="workspace" tabindex="-1">
         <div v-if="failure" class="notice error dismiss" role="alert"><span>{{ failure }}</span><button aria-label="关闭提示" @click="failure = ''"><X :size="16" /></button></div>
         <div v-for="warning in warnings" :key="warning" class="notice error" role="alert">{{ warning }}</div>
+        <button v-if="job && dialog?.type !== 'machine'" class="notice creation-notice" :class="{ error: job.status === 'failed' }" @click="dialog = { type: 'machine' }">
+          <LoaderCircle v-if="job.status === 'running'" class="spin" :size="17" />
+          <AlertCircle v-else-if="job.status === 'failed'" :size="17" /><CheckCircle2 v-else :size="17" />
+          <span>{{ job.name }} · {{ job.status === 'running' ? creationStage : job.status === 'failed' ? '创建失败' : '已创建并启动' }}</span>
+          <b>{{ job.status === 'running' ? '查看进度' : '查看结果' }}</b><ChevronRight :size="16" />
+        </button>
         <section v-if="!ready" class="panel connection empty" aria-live="polite">
           <template v-if="error"><AlertCircle :size="30" /><h2>无法连接本机服务</h2><p>{{ error }}</p><button class="btn" :disabled="loading" @click="refresh()">重新连接</button></template>
           <template v-else><LoaderCircle class="spin" />正在读取运行环境…</template>
@@ -228,7 +253,7 @@ async function submit() {
         <template v-else>
           <header class="page-title"><h1>{{ page.name }}</h1></header>
           <DockerWorkspace v-if="current === 'docker'" :refresh-key="refreshKey" @changed="refresh('inventory')" />
-          <ResourceWorkspace v-else :key="current" :view="current" :overview="overview" :custom-networks="customNetworks" :refresh-key="refreshKey" @operation="operation" />
+          <ResourceWorkspace v-else :key="current" :view="current" :overview="overview" :custom-networks="customNetworks" :refresh-key="refreshKey" :machine-target="machineTarget" @opened="machineTarget = undefined" @operation="operation" />
         </template>
       </main>
     </div>
@@ -238,6 +263,8 @@ async function submit() {
   <RunDialog v-else-if="dialog?.type === 'run'" :platform="platform" :images="imageNames" :image="dialog.image"
     :names="containers.map(c => c.id)" :volumes="volumes.map(volumeName).filter(Boolean)" @close="close" @completed="close(); navigate('containers'); completed($event)" />
   <HttpExampleDialog v-else-if="dialog?.type === 'http'" :platform="platform" :containers="containers" @close="close" @started="refresh()" />
+  <MachineDialog v-else-if="dialog?.type === 'machine'" :host="overview.host" :images="images" :job="job" :initial-values="initialValues"
+    @create="create" @edit="clearJob" @open="openCreated" @close="closeCreation" />
   <OperationDialog v-else-if="dialog?.type === 'operation'" :id="dialog.id" :values="dialog.values" :custom-networks="customNetworks" @completed="completed" @close="close" />
   <Modal v-else-if="dialog" :title="title" :busy="busy" @close="close">
     <form id="resource-action" class="stack" @submit.prevent="submit">
@@ -254,3 +281,9 @@ async function submit() {
     </template>
   </Modal>
 </template>
+
+<style scoped>
+.creation-notice { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; }
+.creation-notice span { flex: 1; overflow-wrap: anywhere; }
+.creation-notice:hover { border-color: currentColor; }
+</style>

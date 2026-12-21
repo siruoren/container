@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { Maximize2, Minimize2, Plug, SquareTerminal, Unplug } from '@lucide/vue'
 import type { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { sessionToken } from './api'
 
-const props = defineProps<{ id: string }>()
+const props = defineProps<{ id: string; machine?: boolean; root?: boolean; autoConnect?: boolean }>()
+const title = computed(() => props.machine ? (props.root ? 'Root 终端' : '用户终端') : '交互终端')
+const idleHint = computed(() => props.machine
+  ? `连接后以${props.root ? ' Root ' : '普通用户'}身份打开虚拟机的登录 Shell`
+  : '连接后在容器内打开 /bin/sh')
 const surface = useTemplateRef<HTMLDivElement>('surface')
 const status = { idle: '未连接', connecting: '正在连接', connected: '已连接', closed: '会话已结束', failed: '连接失败，请重试' }
 const state = ref<keyof typeof status>('idle')
 const active = computed(() => state.value === 'connecting' || state.value === 'connected')
 const expanded = ref(false)
 const dimensions = ref('')
+const failureHint = ref('')
 let generation = 0
 let socket: WebSocket | undefined
 let terminal: Terminal | undefined
@@ -24,6 +29,7 @@ function disconnect() {
   terminal?.dispose()
   socket = terminal = observer = undefined
   dimensions.value = ''
+  failureHint.value = ''
   state.value = 'idle'
 }
 
@@ -44,7 +50,9 @@ async function connect() {
     const fit = new FitAddon()
     screen.loadAddon(fit)
     screen.open(surface.value)
-    const endpoint = new URL(`/api/terminal/${encodeURIComponent(props.id)}`, location.href)
+    const id = encodeURIComponent(props.id)
+    const target = props.machine ? `machine/${id}/${props.root === true ? 'root' : 'user'}` : id
+    const endpoint = new URL(`/api/terminal/${target}`, location.href)
     endpoint.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
     endpoint.searchParams.set('token', sessionToken())
     const channel = new WebSocket(endpoint)
@@ -67,13 +75,27 @@ async function connect() {
     }
     observer = new ResizeObserver(resize)
     observer.observe(surface.value)
-    channel.onopen = () => {
-      if (generation !== session) return
+    function ready() {
       state.value = 'connected'
-      resize()
       if (surface.value?.clientWidth) screen.focus()
     }
-    channel.onmessage = event => { if (generation === session) screen.write(String(event.data)) }
+    channel.onopen = () => {
+      if (generation !== session) return
+      resize()
+      if (!props.machine) ready()
+    }
+    let hasOutput = false
+    channel.onmessage = event => {
+      if (generation !== session) return
+      // 虚拟机的首帧在服务端完成状态检查和 PTY 创建后发出。
+      if (props.machine && state.value === 'connecting') {
+        if (event.data === 'ready') ready()
+        else channel.close(4000)
+        return
+      }
+      hasOutput = true
+      screen.write(String(event.data))
+    }
     channel.onerror = () => { if (generation === session) state.value = 'failed' }
     channel.onclose = event => {
       if (generation !== session) return
@@ -81,26 +103,34 @@ async function connect() {
       screen.options.cursorBlink = false
       observer?.disconnect()
       socket = undefined
-      state.value = state.value === 'failed' || !event.wasClean || event.code === 1011 ? 'failed' : 'closed'
+      const failed = state.value === 'failed' || !event.wasClean || ![1000, 1005].includes(event.code)
+      state.value = failed ? 'failed' : 'closed'
+      if (failed && !hasOutput) failureHint.value = event.reason || status.failed
     }
     screen.onData(input => {
-      if (channel.readyState === WebSocket.OPEN) channel.send(JSON.stringify({ input }))
+      if (generation === session && state.value === 'connected' && channel.readyState === WebSocket.OPEN) {
+        channel.send(JSON.stringify({ input }))
+      }
     })
   } catch {
     if (generation !== session) return
     disconnect()
     state.value = 'failed'
+    failureHint.value = status.failed
   }
 }
 
-watch(() => props.id, disconnect)
+onMounted(() => {
+  if (props.autoConnect === true) void connect()
+})
+watch([() => props.id, () => props.machine, () => props.root], disconnect)
 onBeforeUnmount(disconnect)
 </script>
 
 <template>
   <section class="panel cd-terminal">
     <div class="panel-head cd-head">
-      <h3><SquareTerminal :size="17" />交互终端<span class="cd-session" :class="`cd-${state}`" role="status">{{ status[state] }}</span></h3>
+      <h3><SquareTerminal :size="17" />{{ title }}<span class="cd-session" :class="`cd-${state}`" role="status">{{ status[state] }}</span></h3>
       <div class="actions">
         <span v-if="dimensions" class="muted mono">{{ dimensions }}</span>
         <button v-if="active" class="btn icon" :aria-label="expanded ? '恢复高度' : '增大高度'" :title="expanded ? '恢复高度' : '增大高度'" @click="expanded = !expanded">
@@ -112,10 +142,11 @@ onBeforeUnmount(disconnect)
     </div>
     <div class="cd-screen" :class="{ 'cd-expanded': expanded && state !== 'idle' }">
       <div ref="surface" class="cd-surface"></div>
-      <div v-if="state === 'idle' || state === 'connecting' || (state === 'failed' && !dimensions)" class="cd-terminal-hint">
+      <div v-if="state === 'idle' || state === 'connecting' || failureHint" class="cd-terminal-hint">
         <SquareTerminal :size="30" />
-        <strong>{{ state === 'idle' ? '连接后在容器内打开 /bin/sh' : status[state] }}</strong>
-        <span>切换页签会保留会话，离开详情页时断开。</span>
+        <strong>{{ state === 'idle' ? idleHint : failureHint || status[state] }}</strong>
+        <span v-if="machine">断开终端不会关闭虚拟机。</span>
+        <span v-else>切换页签会保留会话，离开详情页时断开。</span>
       </div>
     </div>
   </section>

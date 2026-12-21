@@ -1,7 +1,7 @@
 import http from 'node:http'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { executeOperation, macOSMajorVersion, offlineStatus, runCLI } from './control.mjs'
@@ -9,7 +9,15 @@ import { attachTerminal } from './terminal.mjs'
 import { hasSession, sessionURL } from './session.mjs'
 import { updateUsb, usbRunArguments, usbStatus } from './usb.mjs'
 import { engineStatus, operation as dockerOperation } from '../tools/docker/engine.mjs'
+import { machineAction, machineDetails, machineLogs } from './machines.mjs'
+import { machineFileRequest } from './machineFiles.mjs'
+import { machineStats } from './machineStats.mjs'
+import { saveMachineSettings } from './machineSettings.mjs'
+import { updateMachinePackages } from './machinePackages.mjs'
 import { dnsSettings, dnsAction } from './dns.mjs'
+import { creationService } from './machineCreation.mjs'
+
+const creations = creationService()
 
 const port = Number(process.env.CONTAINER_GUI_PORT ?? 4173)
 const appRoot = process.env.CONTAINER_APP_ROOT ?? ''
@@ -17,6 +25,10 @@ const installRoot = process.env.CONTAINER_INSTALL_ROOT ?? ''
 const logRoot = process.env.CONTAINER_LOG_ROOT ?? ''
 const host = `127.0.0.1:${port}`
 const origin = `http://${host}`
+// Resolve only the local system region. No request to a geolocation service.
+const region = await promisify(execFile)('/usr/bin/defaults', ['read', '-g', 'AppleLocale'], { timeout: 2000 })
+  .then(({ stdout }) => new Intl.Locale(stdout.trim().split('@')[0].replaceAll('_', '-')).region)
+  .catch(() => new Intl.Locale(Intl.DateTimeFormat().resolvedOptions().locale).region)
 
 /** 检查当前 macOS 是否支持自定义网络。 */
 function supportsCustomNetworks() {
@@ -128,6 +140,7 @@ function normalizeImage(item) {
   return {
     name: item.configuration?.name,
     digest: item.configuration?.descriptor?.digest,
+    amd64Digest: item.variants?.find(v => v.platform?.os === 'linux' && v.platform.architecture === 'amd64')?.digest,
     created: item.configuration?.creationDate,
     size: (item.variants ?? []).reduce((sum, variant) => sum + (variant.size ?? 0), 0),
     platforms: (item.variants ?? []).map((variant) => `${variant.platform?.os}/${variant.platform?.architecture}`),
@@ -187,7 +200,7 @@ function normalizeBuilder(item) {
 function normalizeOverview(item) {
   return {
     status: item.status,
-    host: item.host,
+    host: item.host && { ...item.host, memory: totalmem(), region },
     paths: item.paths,
     resources: item.resources,
     containers: { total: item.resources?.containersTotal, running: item.resources?.containersRunning },
@@ -361,8 +374,24 @@ async function handleRequest(request, response) {
       return
     }
 
+    const creation = /^\/api\/machine-creations\/([a-f0-9-]{36})$/.exec(url.pathname)
+    if (request.method === 'GET' && creation) {
+      const job = creations.get(creation[1])
+      sendJSON(response, job ? 200 : 404, job ?? { error: '创建记录已失效，请刷新虚拟机列表核对结果。' })
+      return
+    }
     if (request.method === 'GET' && url.pathname === '/api/dns/settings') {
       sendJSON(response, 200, await dnsSettings())
+      return
+    }
+    const machineRoute = /^\/api\/machines\/([^/]+)\/(details|stats|logs)$/.exec(url.pathname)
+    if (request.method === 'GET' && machineRoute) {
+      const [, name, section] = machineRoute
+      const id = decodeURIComponent(name)
+      const data = section === 'stats' ? await machineStats(id)
+        : section === 'logs' ? await machineLogs(id, url.searchParams.get('boot') === '1')
+        : await machineDetails(id)
+      sendJSON(response, 200, data)
       return
     }
     if (request.method === 'GET' && url.pathname === '/api/docker') {
@@ -390,8 +419,29 @@ async function handleRequest(request, response) {
     const body = await readBody(request)
     if (request.method !== 'POST') throw new Error('method not allowed')
 
+    const machineFiles = /^\/api\/machines\/files\/(list|upload|download)$/.exec(url.pathname)
+    if (machineFiles) {
+      sendJSON(response, 200, await machineFileRequest(machineFiles[1], body))
+      return
+    }
+    if (url.pathname === '/api/machine-creations') {
+      sendJSON(response, 202, creations.start(body))
+      return
+    }
     if (url.pathname === '/api/dns/action') {
       sendJSON(response, 200, await dnsAction(body))
+      return
+    }
+    if (url.pathname === '/api/machines/packages') {
+      sendJSON(response, 200, await updateMachinePackages(body))
+      return
+    }
+    if (url.pathname === '/api/machines/settings') {
+      sendJSON(response, 200, await saveMachineSettings(body))
+      return
+    }
+    if (url.pathname === '/api/machines/action') {
+      sendJSON(response, 200, await machineAction(body))
       return
     }
     if (url.pathname === '/api/docker') {

@@ -9,8 +9,8 @@ import Kubernetes from './workspaces/Kubernetes.vue'
 import Machines from './workspaces/Machines.vue'
 import Networks from './workspaces/Networks.vue'
 
-defineProps<{ view: string; customNetworks: boolean; refreshKey: number; overview: SystemOverview }>()
-const emit = defineEmits<{ operation: [id: OperationId, values?: Record<string, string>] }>()
+defineProps<{ view: string; customNetworks: boolean; refreshKey: number; overview: SystemOverview; machineTarget?: { id: string; terminal: boolean } }>()
+const emit = defineEmits<{ operation: [id: OperationId, values?: Record<string, string>]; opened: [] }>()
 
 function openOperation(id: OperationId, values?: Record<string, string>) {
   emit('operation', id, values)
@@ -23,7 +23,7 @@ function openOperation(id: OperationId, values?: Record<string, string>) {
     <Networks v-else-if="view === 'networks'" :refresh-key="refreshKey" :custom-networks="customNetworks" @operation="openOperation" />
     <Clusters v-else-if="view === 'clusters'" :refresh-key="refreshKey" :app-root="overview.paths?.appRoot" @operation="openOperation" />
     <Kubernetes v-else-if="view === 'pods' || view === 'services'" :kind="view" :refresh-key="refreshKey" @operation="openOperation" />
-    <Machines v-else-if="view === 'machines'" :refresh-key="refreshKey" @operation="openOperation" />
+    <Machines v-else-if="view === 'machines'" :refresh-key="refreshKey" :host="overview.host" :target="machineTarget" @opened="emit('opened')" @operation="openOperation" />
     <Activity v-else-if="view === 'activity'" :refresh-key="refreshKey" @operation="openOperation" />
     <Diagnostics v-else-if="view === 'commands' || view === 'devices'" :view="view" :overview="overview" :refresh-key="refreshKey" @operation="openOperation" />
   </section>

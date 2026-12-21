@@ -34,7 +34,7 @@ export function fetchUsbDevices() {
 }
 
 /** 只对用户已确认的单个设备和容器执行操作。 */
-export function updateUsbDevice(action: 'attach' | 'detach', payload: { id: string; container: string; confirmed: true }) {
+export function updateUsbDevice(action: 'attach' | 'detach', payload: { id: string; confirmed: true } & ({ container: string } | { machine: string })) {
   return request<{ ok: true }>(`/api/usb/${action}`, { method: 'POST', body: JSON.stringify(payload) })
 }
 

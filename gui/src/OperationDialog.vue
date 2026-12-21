@@ -36,8 +36,6 @@ const warnings: Partial<Record<OperationId, string>> = {
   clusterConfig: '将向本机 kubeconfig 文件写入集群访问配置。请确认文件路径和访问权限。',
   podDelete: '将请求删除指定命名空间中的 Pod，控制器可能自动重建它。',
   serviceDelete: '将请求删除指定命名空间中的 Service，依赖它的访问可能中断。',
-  machineStop: '停止机器会中断其中运行的进程和连接。',
-  machineDelete: '将删除指定机器。请先备份需要保留的文件。',
   kernelInstall: '将安装推荐的 Linux 内核并更新系统内核设置。',
 }
 
@@ -116,13 +114,8 @@ async function copyOutput() {
       <fieldset v-if="operation.fields?.length" class="dialog-fields" :disabled="busy" aria-label="操作参数">
         <label v-for="(field, index) in operation.fields" :key="field.key" class="dialog-field">
           {{ field.label }}
-          <select v-if="field.key === 'homeMount'" v-model="input[field.key]" :name="field.key">
-            <option value="none">不挂载</option>
-            <option value="ro">只读（ro）</option>
-            <option value="rw">允许读写（rw）</option>
-          </select>
           <input
-            v-else v-model.trim="input[field.key]" :name="field.key" :placeholder="placeholder(field.key)"
+            v-model.trim="input[field.key]" :name="field.key" :placeholder="placeholder(field.key)"
             :autofocus="index === 0" :required="!field.optional" maxlength="4096"
             :pattern="field.key === 'path' ? '/.*' : '.*\\S.*'"
             :title="field.key === 'path' ? '请输入以 / 开头的本机绝对路径' : undefined"

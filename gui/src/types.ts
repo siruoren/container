@@ -31,6 +31,7 @@ export interface UsbDevice {
   location: string
   speed: number
   container?: string
+  machine?: string
 }
 
 export interface UsbStatus {
@@ -43,6 +44,7 @@ export interface ImageRecord {
   name?: string
   reference?: string
   digest?: string
+  amd64Digest?: string
   size?: number
   created?: string
   platforms?: string[]
@@ -64,6 +66,26 @@ export interface ClusterRecord {
   nodes: Array<{ name: string; status?: string; roles?: string[] }>
 }
 
+export interface MachineCreation {
+  id: string
+  name: string
+  status: 'running' | 'succeeded' | 'failed'
+  startedAt: number
+  finishedAt?: number
+  system: string
+  mirror?: string
+  steps: {
+    id: string; label: string; detail?: string
+    status: 'pending' | 'running' | 'done' | 'skipped' | 'failed'
+    startedAt?: number; finishedAt?: number
+  }[]
+  error?: string
+  hint?: string
+  created?: boolean
+  ip?: string
+  connectionError?: string
+}
+
 export interface MachineRecord {
   id: string
   image?: string
@@ -74,6 +96,24 @@ export interface MachineRecord {
   created?: string
   diskSize?: number
   default?: boolean
+}
+
+export interface MachineDetails extends MachineRecord {
+  packages?: { system: string; mirror: string; sudo: boolean; canRestore: boolean }
+  homeMount: 'none' | 'ro' | 'rw'
+  usb: boolean
+  customKernel: boolean
+  containerId?: string
+  home?: string
+  username?: string
+  platform?: string
+  started?: string
+  active?: {
+    cpus: number
+    memory: number
+    homeMount: 'none' | 'ro' | 'rw'
+    usb: boolean
+  }
 }
 
 export interface ContainerStats {
@@ -98,9 +138,11 @@ export interface DiskUsage {
 export interface SystemOverview {
   status?: string
   host?: {
+    region?: string
     operatingSystem?: string
     architecture?: string
     cpus?: number
+    memory?: number
   }
   containers?: {
     total?: number

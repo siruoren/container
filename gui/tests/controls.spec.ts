@@ -25,6 +25,27 @@ async function run(page: Page) {
   return dialog
 }
 
+test('确认框保留键盘和禁用语义，高对比度模式切回系统指示器', async ({ page }) => {
+  await open(page, {
+    containers: [{ id: 'guest', state: 'running' }],
+    usb: { ready: true, devices: [{ id: 'camera', name: 'Camera', vendorId: '1234', productId: '5678' }] },
+  })
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '设备与虚拟化' }).click()
+  await page.getByRole('button', { name: '接入', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const check = dialog.getByRole('checkbox')
+  await expect(check).toBeDisabled()
+  await dialog.getByRole('combobox', { name: '目标容器' }).click()
+  await dialog.getByRole('option', { name: 'guest' }).click()
+  await expect(check).toBeEnabled()
+  await expect(check).toHaveCSS('appearance', 'none')
+  await check.press('Space')
+  await expect(check).toBeChecked()
+  await page.emulateMedia({ forcedColors: 'active' })
+  await expect(check).toHaveCSS('appearance', 'auto')
+  await expect(check).toBeChecked()
+})
+
 test('键盘操作保留焦点，Esc 取消，空字符串和布尔值按原类型提交', async ({ page }) => {
   const writes = await open(page)
   const dialog = await run(page)
@@ -186,4 +207,31 @@ test('本地镜像候选离开时收起，高对比度下保留焦点框，点�
   await dialog.getByRole('button', { name: '添加端口' }).click()
   await expect(dialog.getByRole('combobox', { name: '访问范围' })).toBeFocused()
   await expect(list).toBeHidden()
+})
+
+test('虚拟机自定义镜像可搜索本地候选或填写长引用', async ({ page }) => {
+  await open(page, { images: [{ name: 'repo/alpine:latest' }, { name: 'repo/debian:12' }] })
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: 'Linux 虚拟机' }).click()
+  await page.getByRole('button', { name: '新建虚拟机' }).click()
+  const dialog = page.getByRole('dialog')
+  const ubuntu = dialog.getByRole('button', { name: /Ubuntu/ })
+  await ubuntu.click()
+  const mirror = dialog.getByRole('combobox', { name: '软件源' })
+  await mirror.pressSequentially('ustc')
+  await mirror.press('Enter')
+  await expect(mirror).toHaveAttribute('data-value', 'ustc')
+  await dialog.getByRole('button', { name: '使用自定义 rootfs' }).click()
+  await dialog.getByRole('button', { name: '返回预设系统' }).click()
+  await expect(ubuntu).toHaveAttribute('aria-pressed', 'true')
+  await expect(mirror).toHaveAttribute('data-value', 'ustc')
+  await dialog.getByRole('button', { name: '使用自定义 rootfs' }).click()
+  const image = dialog.getByRole('combobox', { name: 'OCI 系统镜像' })
+  await image.fill('deb')
+  await expect(dialog.getByRole('option')).toHaveCount(1)
+  await image.press('ArrowDown')
+  await image.press('Enter')
+  await expect(image).toHaveValue('repo/debian:12')
+  await image.fill(`repo/${'a'.repeat(150)}:latest`)
+  await expect(dialog.getByRole('button', { name: '创建并启动' })).toBeEnabled()
+  await expect(dialog.locator('select, datalist')).toHaveCount(0)
 })

@@ -6,7 +6,8 @@ import { test } from 'node:test'
 import { Duplex } from 'node:stream'
 import { setTimeout as wait } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { checkSelection, startRelay, updateUsb, usbRunArguments, usbStatus } from '../usb.mjs'
+import { checkSelection, machineRelay, startRelay, updateUsb, usbRunArguments, usbStatus } from '../usb.mjs'
+import { runningMachine } from '../machines.mjs'
 import { runCLI } from '../control.mjs'
 
 const selection = { id: 'deadbeef', container: 'usb-test', confirmed: true }
@@ -262,14 +263,28 @@ test('HID readout checks both the raw report and the decoded Linux input events'
 test('Linux VHCI binds the synthetic joystick and delivers one report through hidraw and evdev', {
   skip: !process.env.TEST_HID_CONTAINER,
   timeout: 45_000,
+}, async () => checkJoystick(process.env.TEST_HID_CONTAINER))
+
+test('VM USB helper stages a receiver, enumerates HID on the running instance and releases only its own session', {
+  skip: !process.env.TEST_HID_MACHINE,
+  timeout: 45_000,
 }, async () => {
-  const container = process.env.TEST_HID_CONTAINER
-  const target = { id: joystick.id, container, confirmed: true }
+  const machine = process.env.TEST_HID_MACHINE
+  const { containerId } = await runningMachine(machine)
+  await checkJoystick(containerId, machine)
+})
+
+async function checkJoystick(container, machine) {
+  const target = { id: joystick.id, ...(machine ? { machine } : { container }), confirmed: true }
   checkSelection(target)
   assert.equal(await inspectJoystick(container), '', 'a device with this VID:PID is already present')
   const socket = new TestDevice(joystick)
   try {
-    await startRelay(joystick, container, socket)
+    if (machine) {
+      await machineRelay(joystick, machine, async () => socket)
+      assert.ok((await usbStatus()).devices.some(row => row.id === joystick.id && row.machine === machine && !row.container))
+      await assert.rejects(updateUsb('detach', { id: joystick.id, container: machine, confirmed: true }), /未接入/)
+    } else await startRelay(joystick, container, socket)
     assert.ok(socket.configured, 'missing SET_CONFIGURATION')
     const state = await inspectJoystick(container, s => s.includes('/dev/hidraw') && s.includes('/dev/input/event'))
     const [usb, usbDriver, hidDriver, raw, event, ...extra] = state.split('\n')
@@ -293,4 +308,4 @@ test('Linux VHCI binds the synthetic joystick and delivers one report through hi
     await updateUsb('detach', target)
     assert.equal(await inspectJoystick(container, s => !s), '', 'joystick still present after detach')
   } finally { socket.destroy() }
-})
+}

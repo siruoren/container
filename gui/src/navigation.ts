@@ -15,7 +15,7 @@ export const groups = [
     { id: 'volumes', name: '存储卷', icon: HardDrive },
     { id: 'builds', name: '构建', icon: Hammer },
     { id: 'networks', name: '网络', icon: Network },
-    { id: 'machines', name: 'Linux 机器', icon: Monitor },
+    { id: 'machines', name: 'Linux 虚拟机', icon: Monitor },
   ] },
   { name: 'Kubernetes', items: [
     { id: 'clusters', name: '集群', icon: Boxes },
