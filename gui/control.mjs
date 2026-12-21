@@ -1,0 +1,80 @@
+import { execFile } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import { promisify } from 'node:util'
+import { operations } from './operations.ts'
+
+const exec = promisify(execFile)
+const containerCLI = process.env.CONTAINER_CLI ?? 'container'
+const macOSVersion = process.platform === 'darwin' ? Number((await exec('/usr/bin/sw_vers', ['-productVersion'])).stdout.split('.')[0]) : 0
+
+/** 返回当前宿主机的 macOS 主版本号，非 macOS 返回 0。 */
+export function macOSMajorVersion() {
+  return macOSVersion
+}
+
+/** 执行一个无交互的本机程序并按目标格式读取输出，允许调用方传入环境变量。 */
+async function run(executable, args, json, env = process.env) {
+  const { stdout } = await exec(executable, args, {
+    env: { ...env, NO_COLOR: '1' },
+    timeout: 15 * 60_000,
+    maxBuffer: 16 * 1024 * 1024,
+  })
+  return json ? JSON.parse(stdout) : stdout.trim()
+}
+
+/** 调用指定的 Apple container 安装，沿用当前进程的隔离根目录环境。 */
+export function runCLI(args, json = false) {
+  return run(containerCLI, args, json)
+}
+
+/** 校验可作为命令参数传递的字段。 */
+function checkedValue(field, value) {
+  if (typeof value !== 'string' || value.length > 4096 || /^[\s-]/.test(value) || /[\u0000-\u001f]/.test(value)) {
+    throw new Error(`${field.label}无效`)
+  }
+  if (field.key === 'path' && !isAbsolute(value)) throw new Error('请输入本机绝对路径')
+  if (field.key === 'cluster' && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(value)) throw new Error('集群名称无效')
+  return value
+}
+
+/** 生成限定在已知子命令内的参数，不接收浏览器传来的 CLI 标志。 */
+function operationArgs(operation, values) {
+  const args = [...operation.command]
+  for (const field of operation.fields ?? []) {
+    const value = values[field.key]
+    if (field.optional && (value === '' || value === undefined)) continue
+    const checked = checkedValue(field, value)
+    if (!checked) throw new Error(`请输入${field.label}`)
+    if (operation.kubernetes && field.key === 'cluster') continue
+    if (field.option) args.push(`${field.option}=${checked}`)
+    else args.push(checked)
+  }
+  return args
+}
+
+/** 从指定本地集群生成临时 kubeconfig，再查询对应的 Kubernetes 对象。 */
+async function runKubernetes(cluster, args, json) {
+  const directory = await mkdtemp(join(tmpdir(), 'container-gui-kube-'))
+  try {
+    const config = join(directory, 'config')
+    await runCLI(['cluster', 'write-config', `--name=${cluster}`, `--kubeconfig=${config}`])
+    return await run(process.env.CONTAINER_GUI_KUBECTL ?? 'kubectl', ['--kubeconfig', config, '--request-timeout=30s', ...args], json)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+/** 按动作目录执行资源操作，落实主机版本与确认条件。 */
+export async function executeOperation(id, values, confirmed) {
+  if (typeof id !== 'string' || !Object.hasOwn(operations, id)) throw new Error('操作不存在')
+  if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error('操作参数无效')
+  const operation = operations[id]
+  if (operation.macOS26 && macOSVersion < 26) throw new Error('自定义网络需要 macOS 26 或更高版本')
+  if (operation.confirm && confirmed !== true) throw new Error('请确认操作')
+  if (id === 'hypervisor') return run('/usr/sbin/sysctl', ['kern.hv_support', 'hw.machine', 'hw.logicalcpu', 'hw.memsize'], false)
+  const args = operationArgs(operation, values)
+  if (operation.kubernetes) return runKubernetes(values.cluster, args, operation.json)
+  return runCLI(args, operation.json)
+}
