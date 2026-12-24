@@ -24,6 +24,15 @@ on:
         description: "包版本号（留空则使用 git describe）"
         required: false
         default: ""
+  push:
+    branches:
+      - intel-macos-support
+    paths:
+      - ".github/workflows/intel-offline-package.yml"
+      - "scripts/install-offline.sh"
+      - "Package.swift"
+      - "Package.resolved"
+      - "Sources/ContainerPersistence/ContainerSystemConfig.swift"
 
 env:
   CONTAINERIZATION_VERSION: "0.60.1"
