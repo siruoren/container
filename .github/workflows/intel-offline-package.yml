@@ -162,18 +162,24 @@ jobs:
       - name: Assemble offline package
         run: |
           PKG_DIR="container-intel-offline-${RELEASE_VERSION}"
-          mkdir -p "${PKG_DIR}/deps"
+          mkdir -p "${PKG_DIR}/deps" outputs
           cp "bin/release/container-installer-unsigned.pkg" "${PKG_DIR}/"
           cp deps/kata-static-${KERNEL_VERSION}-amd64.tar.zst deps/vminit.tar deps/builder.tar deps/alpine.tar deps/offline-images.txt "${PKG_DIR}/deps/"
           cp scripts/install-offline.sh "${PKG_DIR}/install-offline.sh"
           chmod +x "${PKG_DIR}/install-offline.sh"
-          zip -r -q "container-intel-offline-${RELEASE_VERSION}.zip" "${PKG_DIR}"
-          unzip -l "container-intel-offline-${RELEASE_VERSION}.zip"
+          # 按 500MB 分卷打包。解压方式（macOS/Linux 均可用 zip 命令）：
+          #   zip -s 0 container-intel-offline-<版本>.zip --out full.zip
+          #   unzip full.zip
+          # 若拿到的是 .z01/.z02 分卷，需要全部放在同一目录后再执行上述命令。
+          zip -r -s 500m -q "outputs/container-intel-offline-${RELEASE_VERSION}.zip" "${PKG_DIR}"
+          ls -la outputs/
+          echo "=== 分卷内容预览 ==="
+          zip -sf "outputs/container-intel-offline-${RELEASE_VERSION}.zip" | head -20
 
       - name: Upload offline package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: container-intel-offline-${{ env.RELEASE_VERSION }}
-          path: container-intel-offline-*.zip
+          path: outputs
           retention-days: 90
           if-no-files-found: error
