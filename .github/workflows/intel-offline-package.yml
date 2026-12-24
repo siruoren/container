@@ -1,0 +1,171 @@
+name: Intel Mac offline package
+
+# 构建面向 macOS 15 Intel 机器的完整离线安装包（zip，挂在 Actions 产物中供下载）。
+# 包内含：release 构建的安装器 .pkg、amd64 Linux 内核、vminit/buildkit/alpine 的
+# linux/amd64 OCI 归档和一键离线安装脚本。目标机器安装全程无需联网。
+#
+# 注意：GitHub 托管的 macOS runner 不支持嵌套虚拟化，无法在 CI 上运行 container
+# 服务，因此系统镜像用 skopeo 直接从 registry 拉取为 OCI 归档，内核按代码中的
+# 默认 URL 下载并校验 sha256。
+#
+# 下面的版本号需与源码保持同步：
+# - Package.swift 中的 scVersion / builderShimVersion
+# - Sources/ContainerPersistence/ContainerSystemConfig.swift 中 x86_64 分支的
+#   VminitConfig.defaultImage（-multiarch.9 后缀）与 BuildConfig.defaultImage
+#   （-multiarch.1 后缀）以及 KernelConfig.defaultURL / defaultDigest。
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "包版本号（留空则使用 git describe）"
+        required: false
+        default: ""
+
+env:
+  CONTAINERIZATION_VERSION: "0.60.1"
+  VINIT_TAG_SUFFIX: "multiarch.9"
+  BUILDER_SHIM_VERSION: "0.13.3"
+  BUILDER_TAG_SUFFIX: "multiarch.1"
+  VINIT_SOURCE: "ghcr.io/soylent-io/containerization/vminit"
+  BUILDER_SOURCE: "ghcr.io/soylent-io/container-builder-shim/builder"
+  # 离线引用名：避开 release 版 `container image load` 对系统镜像引用的保护，
+  # 安装脚本会在导入完成后把 config.toml 指向这两个名字。
+  VINIT_OFFLINE_NAME: "container-intel-vminit"
+  BUILDER_OFFLINE_NAME: "container-intel-builder"
+  KERNEL_VERSION: "4.3.1"
+  KERNEL_URL: "https://github.com/kata-containers/kata-containers/releases/download/4.3.1/kata-static-4.3.1-amd64.tar.zst"
+  KERNEL_SHA256: "1463a2b86845f4d3d8e87f2f764ec59856fc0fee3520967a79ade32762be2e97"
+  ALPINE_REF: "docker.io/library/alpine:3.22"
+
+jobs:
+  buildClusterShim:
+    name: Build amd64 cluster-shim
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    container: swift:6.3.0-noble
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install system dependencies
+        run: apt-get update && apt-get install -y make
+
+      - name: Install Static Linux SDK
+        run: make -C cluster-shim linux-sdk
+
+      - name: Build cluster-shim (static musl, x86_64)
+        run: make -C cluster-shim build-native
+
+      - name: Upload cluster-shim
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cluster-shim-amd64
+          path: cluster-shim/bin/cluster-shim
+          if-no-files-found: error
+
+  offlinePackage:
+    name: Build Intel offline package
+    needs: buildClusterShim
+    timeout-minutes: 150
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+    env:
+      BUILD_CONFIGURATION: release
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Select Xcode
+        run: |
+          # intel-macos-support 分支在 Xcode 26.3 上验证过；按新到旧挑选。
+          for app in Xcode_26.3 Xcode_26.2 Xcode_26.1.1; do
+            if [ -d "/Applications/${app}.app" ]; then
+              echo "DEVELOPER_DIR=/Applications/${app}.app/Contents/Developer" >> "$GITHUB_ENV"
+              echo "Using Xcode: ${app}"
+              /usr/bin/xcodebuild -version
+              exit 0
+            fi
+          done
+          echo "::error::No suitable Xcode (26.1.1+) found on the runner"
+          exit 1
+
+      - name: Download cluster-shim
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cluster-shim-amd64
+          path: cluster-shim/bin
+
+      - name: Resolve package version
+        run: |
+          INPUT="${{ inputs.release_version }}"
+          if [ -n "$INPUT" ]; then
+            VERSION="$INPUT"
+          else
+            VERSION="$(git describe --tags --always)"
+          fi
+          echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "Package version: ${VERSION}"
+
+      - name: Download Kata amd64 kernel
+        run: |
+          mkdir -p deps
+          curl -fL --retry 3 -o deps/kata-static-${KERNEL_VERSION}-amd64.tar.zst "$KERNEL_URL"
+          echo "$KERNEL_SHA256  deps/kata-static-${KERNEL_VERSION}-amd64.tar.zst" | shasum -a 256 -c -
+
+      - name: Pull linux/amd64 images as OCI archives
+        run: |
+          brew install skopeo
+          VINIT_TAG="${CONTAINERIZATION_VERSION}-${VINIT_TAG_SUFFIX}"
+          BUILDER_TAG="${BUILDER_SHIM_VERSION}-${BUILDER_TAG_SUFFIX}"
+          skopeo copy --override-os linux --override-arch amd64 \
+            "docker://${VINIT_SOURCE}:${VINIT_TAG}" \
+            "oci-archive:deps/vminit.tar:${VINIT_OFFLINE_NAME}:${VINIT_TAG}"
+          skopeo copy --override-os linux --override-arch amd64 \
+            "docker://${BUILDER_SOURCE}:${BUILDER_TAG}" \
+            "oci-archive:deps/builder.tar:${BUILDER_OFFLINE_NAME}:${BUILDER_TAG}"
+          skopeo copy --override-os linux --override-arch amd64 \
+            "docker://${ALPINE_REF}" \
+            "oci-archive:deps/alpine.tar:alpine:3.22"
+
+      - name: Write offline image references
+        run: |
+          {
+            echo "${VINIT_OFFLINE_NAME} ${CONTAINERIZATION_VERSION}-${VINIT_TAG_SUFFIX}"
+            echo "${BUILDER_OFFLINE_NAME} ${BUILDER_SHIM_VERSION}-${BUILDER_TAG_SUFFIX}"
+          } > deps/offline-images.txt
+
+      - name: Build release binaries and installer package
+        run: |
+          make container \
+            BUILD_CONFIGURATION=release \
+            CLUSTER_SHIM_BINARY=cluster-shim/bin/cluster-shim \
+            RELEASE_VERSION="${RELEASE_VERSION}"
+          ls -la "bin/release/container-installer-unsigned.pkg"
+
+      - name: Assemble offline package
+        run: |
+          PKG_DIR="container-intel-offline-${RELEASE_VERSION}"
+          mkdir -p "${PKG_DIR}/deps"
+          cp "bin/release/container-installer-unsigned.pkg" "${PKG_DIR}/"
+          cp deps/kata-static-${KERNEL_VERSION}-amd64.tar.zst deps/vminit.tar deps/builder.tar deps/alpine.tar deps/offline-images.txt "${PKG_DIR}/deps/"
+          cp scripts/install-offline.sh "${PKG_DIR}/install-offline.sh"
+          chmod +x "${PKG_DIR}/install-offline.sh"
+          zip -r -q "container-intel-offline-${RELEASE_VERSION}.zip" "${PKG_DIR}"
+          unzip -l "container-intel-offline-${RELEASE_VERSION}.zip"
+
+      - name: Upload offline package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-intel-offline-${{ env.RELEASE_VERSION }}
+          path: container-intel-offline-*.zip
+          retention-days: 90
+          if-no-files-found: error
