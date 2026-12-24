@@ -3,11 +3,14 @@
 #
 # 用于安装随本脚本一同分发的完整离线包，目标机器全程无需联网：
 #   1. 安装 release 构建的 container 安装器包到 /usr/local（需要管理员密码）
-#   2. 启动 container 服务
+#   2. 写入占位镜像配置，启动 container 服务
 #   3. 从本地 Kata 内核归档安装 amd64 Linux 内核
-#   4. 导入离线的 vminit / builder / alpine 镜像（linux/amd64 OCI 归档）
-#   5. 写入 ~/.config/container/config.toml，让系统镜像指向离线引用
+#   4. 以原始引用名导入离线的 vminit / builder / alpine 镜像（linux/amd64 OCI 归档）
+#   5. 把 config.toml 指向已导入的原始引用，重启服务
 #   6. 离线运行 alpine:3.22 验证安装
+#
+# 说明：release 版 `container image load` 会拒绝替换系统镜像（vminit/builder），
+# 因此导入前先让配置指向占位引用，导入完成后再把配置指向镜像的真实引用。
 #
 # 用法：./install-offline.sh
 # 退出码非 0 表示安装失败。
@@ -20,6 +23,9 @@ PKG_FILE="${PKG_DIR}/container-installer-unsigned.pkg"
 KERNEL_TARBALL="kata-static-4.3.1-amd64.tar.zst"
 KERNEL_BINARY_PATH="opt/kata/share/kata-containers/vmlinuz-6.18.56-208-debug"
 CONFIG_FILE="${HOME}/.config/container/config.toml"
+# 占位引用：仅用于绕开系统镜像导入保护，导入完成后会被替换为真实引用。
+VINIT_GUARD='offline-guard-vminit:0.0.0-guard'
+BUILDER_GUARD='offline-guard-builder:0.0.0-guard'
 
 fail() {
     echo "❌ $*" >&2
@@ -42,20 +48,20 @@ MACOS_MAJOR="$(sw_vers -productVersion | cut -d. -f1)"
 
 step "读取离线镜像引用"
 # deps/offline-images.txt 由构建流水线生成，内容形如：
-#   container-intel-vminit 0.60.1-multiarch.9
-#   container-intel-builder 0.13.3-multiarch.1
+#   vminit ghcr.io/soylent-io/containerization/vminit 0.60.1-multiarch.9
+#   builder ghcr.io/soylent-io/container-builder-shim/builder 0.13.3-multiarch.1
 if [ -f "${DEPS_DIR}/offline-images.txt" ]; then
-    VINIT_NAME="$(awk '$1 ~ /vminit/ {print $1; exit}' "${DEPS_DIR}/offline-images.txt")"
-    VINIT_TAG="$(awk '$1 ~ /vminit/ {print $2; exit}' "${DEPS_DIR}/offline-images.txt")"
-    BUILDER_NAME="$(awk '$1 ~ /builder/ {print $1; exit}' "${DEPS_DIR}/offline-images.txt")"
-    BUILDER_TAG="$(awk '$1 ~ /builder/ {print $2; exit}' "${DEPS_DIR}/offline-images.txt")"
+    VINIT_REF="$(awk '$1 == "vminit" {print $2; exit}' "${DEPS_DIR}/offline-images.txt")"
+    VINIT_TAG="$(awk '$1 == "vminit" {print $3; exit}' "${DEPS_DIR}/offline-images.txt")"
+    BUILDER_REF="$(awk '$1 == "builder" {print $2; exit}' "${DEPS_DIR}/offline-images.txt")"
+    BUILDER_TAG="$(awk '$1 == "builder" {print $3; exit}' "${DEPS_DIR}/offline-images.txt")"
 fi
-VINIT_NAME="${VINIT_NAME:-container-intel-vminit}"
+VINIT_REF="${VINIT_REF:-ghcr.io/soylent-io/containerization/vminit}"
 VINIT_TAG="${VINIT_TAG:-0.60.1-multiarch.9}"
-BUILDER_NAME="${BUILDER_NAME:-container-intel-builder}"
+BUILDER_REF="${BUILDER_REF:-ghcr.io/soylent-io/container-builder-shim/builder}"
 BUILDER_TAG="${BUILDER_TAG:-0.13.3-multiarch.1}"
-echo "vminit  → ${VINIT_NAME}:${VINIT_TAG}"
-echo "builder → ${BUILDER_NAME}:${BUILDER_TAG}"
+echo "vminit  → ${VINIT_REF}:${VINIT_TAG}"
+echo "builder → ${BUILDER_REF}:${BUILDER_TAG}"
 
 step "1/6 安装 container（安装到 /usr/local，需要管理员密码）"
 sudo installer -pkg "${PKG_FILE}" -target /
@@ -68,8 +74,34 @@ fi
 command -v container >/dev/null 2>&1 || fail "container 命令安装失败"
 container --version
 
-step "2/6 启动 container 服务（首次启动无内核，选择跳过联网下载）"
-# 用 "n" 应答内核下载提示；随后的内核从本地离线包安装。
+mkdir -p "$(dirname "${CONFIG_FILE}")"
+VINIT_IMAGE="${VINIT_REF}:${VINIT_TAG}"
+BUILDER_IMAGE="${BUILDER_REF}:${BUILDER_TAG}"
+
+step "2/6 写入占位镜像配置并启动 container 服务"
+if [ -f "${CONFIG_FILE}" ] && grep -Eq '^\s*\[(vminit|build)\]' "${CONFIG_FILE}"; then
+    if grep -Eq "image\s*=\s*\"(${VINIT_GUARD}|${BUILDER_GUARD})\"" "${CONFIG_FILE}"; then
+        echo "检测到上次未完成的安装（占位配置仍在），继续执行。"
+    elif container image inspect "${VINIT_IMAGE}" >/dev/null 2>&1 &&
+        container image inspect "${BUILDER_IMAGE}" >/dev/null 2>&1; then
+        echo "检测到离线镜像已导入，跳过占位配置。"
+    else
+        fail "${CONFIG_FILE} 已包含 [vminit] 或 [build] 配置且离线镜像尚未导入。
+        为避免覆盖你的配置，请手动删除这两段后重新运行本脚本。"
+    fi
+else
+    cat >> "${CONFIG_FILE}" <<EOF
+
+[vminit]
+image = "${VINIT_GUARD}"
+
+[build]
+image = "${BUILDER_GUARD}"
+EOF
+    echo "已写入占位镜像配置。"
+fi
+
+# 首次启动无内核，用 "n" 应答联网下载提示；随后内核从本地离线包安装。
 echo n | container system start --timeout 120
 
 step "3/6 从离线包安装 amd64 Linux 内核"
@@ -79,8 +111,6 @@ container system kernel set \
     --binary "${KERNEL_BINARY_PATH}"
 
 step "4/6 导入离线镜像（vminit / builder / alpine）"
-# 重复安装时镜像可能已导入；release 版 container image load 会拒绝覆盖系统镜像，
-# 因此已存在时跳过。
 load_if_missing() {
     local archive="$1"
     shift
@@ -92,46 +122,25 @@ load_if_missing() {
     done
     container image load -i "${DEPS_DIR}/${archive}"
 }
-load_if_missing "vminit.tar" "${VINIT_NAME}:${VINIT_TAG}"
-load_if_missing "builder.tar" "${BUILDER_NAME}:${BUILDER_TAG}"
-load_if_missing "alpine.tar" "alpine:3.22"
+load_if_missing "vminit.tar" "${VINIT_IMAGE}"
+load_if_missing "builder.tar" "${BUILDER_IMAGE}"
+load_if_missing "alpine.tar" "alpine:3.22" "docker.io/library/alpine:3.22"
 
-step "5/6 写入离线镜像配置（${CONFIG_FILE}）"
-mkdir -p "$(dirname "${CONFIG_FILE}")"
-if [ -f "${CONFIG_FILE}" ]; then
-    if grep -Eq '^\s*\[(vminit|build)\]' "${CONFIG_FILE}"; then
-        echo "⚠️  ${CONFIG_FILE} 已包含 [vminit] 或 [build] 配置，为避免覆盖用户配置，本次不修改。"
-        echo "    如需使用离线镜像，请手动删除这两段并加入："
-        echo "    [vminit]"
-        echo "    image = \"${VINIT_NAME}:${VINIT_TAG}\""
-        echo "    [build]"
-        echo "    image = \"${BUILDER_NAME}:${BUILDER_TAG}\""
-    else
-        cat >> "${CONFIG_FILE}" <<EOF
-
-[vminit]
-image = "${VINIT_NAME}:${VINIT_TAG}"
-
-[build]
-image = "${BUILDER_NAME}:${BUILDER_TAG}"
-EOF
-        echo "已追加离线镜像配置。"
-    fi
-else
-    cat > "${CONFIG_FILE}" <<EOF
-[vminit]
-image = "${VINIT_NAME}:${VINIT_TAG}"
-
-[build]
-image = "${BUILDER_NAME}:${BUILDER_TAG}"
-EOF
-    echo "已创建离线镜像配置。"
+step "5/6 把配置指向已导入的镜像并重启服务"
+if [ -f "${CONFIG_FILE}" ] && grep -Eq "image\s*=\s*\"(${VINIT_GUARD}|${BUILDER_GUARD})\"" "${CONFIG_FILE}"; then
+    sed -i '' \
+        -e "s|image = \"${VINIT_GUARD}\"|image = \"${VINIT_IMAGE}\"|" \
+        -e "s|image = \"${BUILDER_GUARD}\"|image = \"${BUILDER_IMAGE}\"|" \
+        "${CONFIG_FILE}"
+    echo "已更新 $(basename "${CONFIG_FILE}")："
+    grep -A1 '^\[vminit\]' "${CONFIG_FILE}"
+    grep -A1 '^\[build\]' "${CONFIG_FILE}"
 fi
 
-step "6/6 重启服务并离线验证"
 container system stop || true
 container system start --timeout 120
 
+step "6/6 离线验证"
 RUN_OUTPUT="$(container run --rm --platform linux/amd64 alpine:3.22 uname -m)"
 echo "alpine:3.22 uname -m → ${RUN_OUTPUT}"
 [ "${RUN_OUTPUT}" = "x86_64" ] || fail "验证失败：容器架构不是 x86_64"

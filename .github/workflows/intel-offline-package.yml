@@ -5,7 +5,7 @@ name: Intel Mac offline package
 # linux/amd64 OCI 归档和一键离线安装脚本。目标机器安装全程无需联网。
 #
 # 注意：GitHub 托管的 macOS runner 不支持嵌套虚拟化，无法在 CI 上运行 container
-# 服务，因此系统镜像用 skopeo 直接从 registry 拉取为 OCI 归档，内核按代码中的
+# 服务，因此系统镜像用预编译的 crane 从 registry 拉取为 OCI 归档，内核按代码中的
 # 默认 URL 下载并校验 sha256。
 #
 # 下面的版本号需与源码保持同步：
@@ -41,10 +41,9 @@ env:
   BUILDER_TAG_SUFFIX: "multiarch.1"
   VINIT_SOURCE: "ghcr.io/soylent-io/containerization/vminit"
   BUILDER_SOURCE: "ghcr.io/soylent-io/container-builder-shim/builder"
-  # 离线引用名：避开 release 版 `container image load` 对系统镜像引用的保护，
-  # 安装脚本会在导入完成后把 config.toml 指向这两个名字。
-  VINIT_OFFLINE_NAME: "container-intel-vminit"
-  BUILDER_OFFLINE_NAME: "container-intel-builder"
+  # 镜像以原始引用名导入。release 版 `container image load` 会拒绝替换系统镜像，
+  # 安装脚本通过「先写入占位配置 → 导入镜像 → 再把 config.toml 指向原始引用」
+  # 的两阶段流程绕开该保护，导入后引用全部命中本地镜像库，目标机器离线可用。
   KERNEL_VERSION: "4.3.1"
   KERNEL_URL: "https://github.com/kata-containers/kata-containers/releases/download/4.3.1/kata-static-4.3.1-amd64.tar.zst"
   KERNEL_SHA256: "1463a2b86845f4d3d8e87f2f764ec59856fc0fee3520967a79ade32762be2e97"
@@ -132,24 +131,24 @@ jobs:
 
       - name: Pull linux/amd64 images as OCI archives
         run: |
-          brew install skopeo
           VINIT_TAG="${CONTAINERIZATION_VERSION}-${VINIT_TAG_SUFFIX}"
           BUILDER_TAG="${BUILDER_SHIM_VERSION}-${BUILDER_TAG_SUFFIX}"
-          skopeo copy --override-os linux --override-arch amd64 \
-            "docker://${VINIT_SOURCE}:${VINIT_TAG}" \
-            "oci-archive:deps/vminit.tar:${VINIT_OFFLINE_NAME}:${VINIT_TAG}"
-          skopeo copy --override-os linux --override-arch amd64 \
-            "docker://${BUILDER_SOURCE}:${BUILDER_TAG}" \
-            "oci-archive:deps/builder.tar:${BUILDER_OFFLINE_NAME}:${BUILDER_TAG}"
-          skopeo copy --override-os linux --override-arch amd64 \
-            "docker://${ALPINE_REF}" \
-            "oci-archive:deps/alpine.tar:alpine:3.22"
+          CRANE_DIR="${RUNNER_TEMP}/crane"
+          mkdir -p "${CRANE_DIR}"
+          curl -fL --retry 3 \
+            "https://github.com/google/go-containerregistry/releases/latest/download/go-containerregistry_Darwin_x86_64.tar.gz" \
+            | tar -xz -C "${CRANE_DIR}"
+          chmod +x "${CRANE_DIR}/crane"
+          "${CRANE_DIR}/crane" version
+          "${CRANE_DIR}/crane" pull --platform linux/amd64 "${VINIT_SOURCE}:${VINIT_TAG}" deps/vminit.tar
+          "${CRANE_DIR}/crane" pull --platform linux/amd64 "${BUILDER_SOURCE}:${BUILDER_TAG}" deps/builder.tar
+          "${CRANE_DIR}/crane" pull --platform linux/amd64 "${ALPINE_REF}" deps/alpine.tar
 
       - name: Write offline image references
         run: |
           {
-            echo "${VINIT_OFFLINE_NAME} ${CONTAINERIZATION_VERSION}-${VINIT_TAG_SUFFIX}"
-            echo "${BUILDER_OFFLINE_NAME} ${BUILDER_SHIM_VERSION}-${BUILDER_TAG_SUFFIX}"
+            echo "vminit ${VINIT_SOURCE} ${CONTAINERIZATION_VERSION}-${VINIT_TAG_SUFFIX}"
+            echo "builder ${BUILDER_SOURCE} ${BUILDER_SHIM_VERSION}-${BUILDER_TAG_SUFFIX}"
           } > deps/offline-images.txt
 
       - name: Build release binaries and installer package
