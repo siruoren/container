@@ -21,6 +21,7 @@ const HttpExampleDialog = defineAsyncComponent(() => import('./HttpExampleDialog
 const MachineDialog = defineAsyncComponent(() => import('./MachineDialog.vue'))
 const OperationDialog = defineAsyncComponent(() => import('./OperationDialog.vue'))
 const ResourceWorkspace = defineAsyncComponent(() => import('./ResourceWorkspace.vue'))
+const SoftwarePanel = defineAsyncComponent(() => import('./SoftwarePanel.vue'))
 const DockerWorkspace = defineAsyncComponent(() => import('./workspaces/DockerWorkspace.vue'))
 const { overview, running, customNetworks, systemVersion, containers, images, volumes,
   loading, error, warnings, updated, refreshKey, refresh } = useRuntime()
@@ -238,7 +239,7 @@ async function submit() {
           <template v-if="error"><AlertCircle :size="30" /><h2>无法连接本机服务</h2><p>{{ error }}</p><button class="btn" :disabled="loading" @click="refresh()">重新连接</button></template>
           <template v-else><LoaderCircle class="spin" />正在读取运行环境…</template>
         </section>
-        <section v-else-if="!running && current !== 'commands' && current !== 'devices' && current !== 'docker'" class="panel offline host-card">
+        <section v-else-if="!running && current !== 'commands' && current !== 'devices' && current !== 'docker' && current !== 'software'" class="panel offline host-card">
           <HostArt />
           <div>
             <h1>系统服务未启动</h1>
@@ -253,6 +254,7 @@ async function submit() {
         <template v-else>
           <header class="page-title"><h1>{{ page.name }}</h1></header>
           <DockerWorkspace v-if="current === 'docker'" :refresh-key="refreshKey" @changed="refresh('inventory')" />
+          <SoftwarePanel v-else-if="current === 'software'" @navigate="navigate" />
           <ResourceWorkspace v-else :key="current" :view="current" :overview="overview" :custom-networks="customNetworks" :refresh-key="refreshKey" :machine-target="machineTarget" @opened="machineTarget = undefined" @operation="operation" />
         </template>
       </main>

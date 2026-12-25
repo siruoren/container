@@ -78,6 +78,19 @@ export function fetchDNS() {
   return request<unknown[]>('/api/dns')
 }
 
+/** 读取离线安装的软件组件清单。 */
+export function fetchSoftware() {
+  return request<{ items: SoftwareItem[] }>('/api/software').then(data => data.items)
+}
+
+export interface SoftwareItem {
+  id: string
+  name: string
+  status: 'ok' | 'missing' | 'unknown'
+  detail: string
+  view?: string
+}
+
 /** 读取本机自定义网络列表。 */
 export function fetchNetworks() {
   return request<unknown[]>('/api/networks')

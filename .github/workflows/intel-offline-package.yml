@@ -196,6 +196,30 @@ jobs:
           chmod +x deps/docker/docker deps/docker/docker-compose deps/docker/docker-buildx
           cp tools/docker/container-plugin.sh deps/docker/container-plugin.sh
 
+      - name: Build web console for offline use
+        run: |
+          # 前端构建后裁掉 devDependencies（playwright/vite 等），运行时只需要
+          # node-pty 与 ws；产物 dist 已包含 vue/lucide/xterm。
+          npm --prefix gui ci
+          npm --prefix gui run build
+          npm --prefix gui prune --omit=dev
+          NODE_VERSION="$(curl -s https://nodejs.org/dist/index.json | python3 -c 'import sys,json;print(next(r["version"] for r in json.load(sys.stdin) if r["version"].startswith("v24.")))')"
+          echo "Node runtime: ${NODE_VERSION}"
+          curl -fL --retry 3 -o /tmp/node.tar.gz \
+            "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-darwin-x64.tar.gz"
+          curl -fL --retry 3 -o /tmp/SHASUMS256.txt \
+            "https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt"
+          grep "node-${NODE_VERSION}-darwin-x64.tar.gz" /tmp/SHASUMS256.txt | shasum -a 256 -c -
+          mkdir -p deps/console
+          cp /tmp/node.tar.gz deps/console/node-darwin-x64.tar.gz
+          # server.mjs 相对引用 ../tools/docker/*.mjs，按仓库布局整体打包
+          tar -czf deps/console/app.tar.gz \
+            --exclude 'gui/tests' \
+            --exclude 'gui/usb' \
+            --exclude 'gui/node_modules/.cache' \
+            gui tools/docker/*.mjs
+          ls -la deps/console
+
       - name: Write offline image references
         run: |
           {
@@ -248,6 +272,7 @@ jobs:
           cp "bin/release/container-installer-unsigned.pkg" "${PKG_DIR}/"
           cp deps/kata-static-${KERNEL_VERSION}-amd64.tar.zst deps/vminit.tar deps/builder.tar deps/alpine.tar deps/offline-images.txt "${PKG_DIR}/deps/"
           cp -R deps/docker "${PKG_DIR}/deps/docker"
+          cp -R deps/console "${PKG_DIR}/deps/console"
           cp scripts/install-offline.sh "${PKG_DIR}/install-offline.sh"
           chmod +x "${PKG_DIR}/install-offline.sh"
           # 按 500MB 分卷打包。解压方式（macOS/Linux 均可用 zip 命令）：

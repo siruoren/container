@@ -214,7 +214,7 @@ load_if_missing "vminit.tar" "${VINIT_IMAGE}"
 load_if_missing "builder.tar" "${BUILDER_IMAGE}"
 load_if_missing "alpine.tar" "alpine:3.22" "docker.io/library/alpine:3.22"
 
-step "5/7 安装 Docker 工具链（docker CLI / compose / buildx）"
+step "5/8 安装 Docker 工具链（docker CLI / compose / buildx）"
 # 与 tools/docker/install-client.sh 同款布局：官方客户端装在用户目录的
 # 独立 DOCKER_CONFIG 树里，不污染用户已有的 Docker 配置。
 DOCKER_CLIENT="${HOME}/.local/share/container-intel/docker/client"
@@ -264,10 +264,31 @@ install_plugin "buildx" "Docker Buildx with the container-intel context" "${DEPS
 install_plugin "docker" "Docker CLI with the container-intel context" "${DEPS_DIR}/docker/container-plugin.sh"
 install_plugin "ps" "List containers (alias of container ls)" "${PS_SHIM}"
 rm -f "${PS_SHIM}"
-echo "注意：docker/compose/buildx 需要 Docker API 引擎，由本机控制台（GUI）提供，"
-echo "启动控制台后即可使用 docker --context container-intel、container compose 等命令。"
+echo "注意：docker/compose/buildx 需要 Docker API 引擎，由本机控制台提供，"
+echo "运行 container-console 启动控制台后即可使用 docker --context container-intel、container compose 等命令。"
 
-step "6/7 把配置指向已导入的镜像并重启服务"
+step "6/8 安装 Web 控制台（内置 Node 运行时，资源监控等页面离线可用）"
+CONSOLE_ROOT="${HOME}/.local/share/container-intel/console"
+if [ -f "${DEPS_DIR}/console/node-darwin-x64.tar.gz" ] && [ -f "${DEPS_DIR}/console/app.tar.gz" ]; then
+    rm -rf "${CONSOLE_ROOT}/node" "${CONSOLE_ROOT}/app"
+    mkdir -p "${CONSOLE_ROOT}/node" "${CONSOLE_ROOT}/app"
+    tar -xzf "${DEPS_DIR}/console/node-darwin-x64.tar.gz" -C "${CONSOLE_ROOT}/node" --strip-components 1
+    tar -xzf "${DEPS_DIR}/console/app.tar.gz" -C "${CONSOLE_ROOT}/app"
+    "${CONSOLE_ROOT}/node/bin/node" --version
+    sudo tee /usr/local/bin/container-console >/dev/null <<'LAUNCHER'
+#!/bin/sh
+# 启动 container Web 控制台（仅监听 127.0.0.1，地址中包含访问令牌，请勿转发）
+CONSOLE_ROOT="${HOME}/.local/share/container-intel/console"
+export PATH="${CONSOLE_ROOT}/node/bin:/usr/local/bin:${PATH}"
+exec node "${CONSOLE_ROOT}/app/gui/server.mjs" "$@"
+LAUNCHER
+    sudo chmod 755 /usr/local/bin/container-console
+    echo "控制台已安装：运行 container-console 后，用浏览器打开终端输出的完整地址。"
+else
+    echo "⚠️  本包未包含控制台（deps/console 缺失），跳过。"
+fi
+
+step "7/8 把配置指向已导入的镜像并重启服务"
 if [ -f "${CONFIG_FILE}" ] && grep -Eq "image\s*=\s*\"(${VINIT_GUARD}|${BUILDER_GUARD})\"" "${CONFIG_FILE}"; then
     sed -i '' \
         -e "s|image = \"${VINIT_GUARD}\"|image = \"${VINIT_IMAGE}\"|" \
@@ -299,7 +320,7 @@ fi
 container system stop || true
 container system start --timeout 120
 
-step "7/7 离线验证"
+step "8/8 离线验证"
 RUN_OUTPUT="$(container run --rm --platform linux/amd64 alpine:3.22 uname -m)"
 echo "alpine:3.22 uname -m → ${RUN_OUTPUT}"
 [ "${RUN_OUTPUT}" = "x86_64" ] || fail "验证失败：容器架构不是 x86_64"
@@ -309,5 +330,6 @@ echo "✅ 安装完成，可完全离线使用："
 echo "   - 运行容器：container run --rm --platform linux/amd64 alpine:3.22 uname -m"
 echo "   - 查看容器：container ps 或 container ls"
 echo "   - 构建镜像：container builder start && container build -t demo ."
+echo "   - Web 控制台：container-console（软件面板可查看已装组件图标与状态）"
 echo "   - 编排服务：启动控制台后使用 container compose / docker --context container-intel compose up -d"
 echo "   - 卸载：/usr/local/bin/uninstall-container.sh"

@@ -1,7 +1,8 @@
 import http from 'node:http'
 import { execFile } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir, totalmem } from 'node:os'
+import { homedir, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { executeOperation, macOSMajorVersion, offlineStatus, runCLI } from './control.mjs'
@@ -16,6 +17,78 @@ import { saveMachineSettings } from './machineSettings.mjs'
 import { updateMachinePackages } from './machinePackages.mjs'
 import { dnsSettings, dnsAction } from './dns.mjs'
 import { creationService } from './machineCreation.mjs'
+
+// 软件面板：汇总本机离线安装的组件状态
+function readRegistryMirrors() {
+  try {
+    const raw = readFileSync(join(homedir(), '.config', 'container', 'config.toml'), 'utf8')
+    const block = raw.match(/\[registry\][\s\S]*?(?=\n\[|$)/)?.[0] ?? ''
+    const list = block.match(/mirrors\s*=\s*\[([^\]]*)\]/)?.[1]
+    if (list) return [...list.matchAll(/"([^"]+)"/g)].map(entry => entry[1])
+    const legacy = block.match(/\bmirror\s*=\s*"([^"]+)"/)?.[1]
+    return legacy ? [legacy] : []
+  } catch {
+    return []
+  }
+}
+
+const probeBinary = (file, args) => new Promise(resolve => {
+  execFile(file, args, { timeout: 8000 }, (error, stdout) => resolve(error ? null : String(stdout).trim()))
+})
+
+async function softwareInventory() {
+  const home = homedir()
+  const items = []
+  const push = (id, name, status, detail, view) => items.push({ id, name, status, detail, view })
+
+  let cli = null
+  try {
+    cli = await runCLI(['--version'])
+  } catch {
+    cli = null
+  }
+  push('container', 'container CLI', cli ? 'ok' : 'missing', cli ?? '未检测到 /usr/local/bin/container', 'overview')
+
+  const kernelsDir = join(home, 'Library', 'Application Support', 'com.apple.container', 'kernels')
+  let kernelStatus = 'missing'
+  let kernelDetail = '未安装内核'
+  try {
+    const installed = readdirSync(kernelsDir).filter(n => !n.startsWith('.') && !n.startsWith('default.kernel'))
+    if (installed.length) {
+      kernelStatus = 'ok'
+      kernelDetail = `${installed.length} 个内核：${installed.sort().join('、')}`
+    }
+  } catch {}
+  push('kernel', 'Linux 内核', kernelStatus, kernelDetail, 'machines')
+
+  const dockerBin = join(home, '.local/share/container-intel/docker/client/bin/docker')
+  if (existsSync(dockerBin)) {
+    const dockerVersion = await probeBinary(dockerBin, ['--version'])
+    const composeVersion = await probeBinary(dockerBin, ['compose', 'version'])
+    const buildxVersion = await probeBinary(dockerBin, ['buildx', 'version'])
+    push('docker', 'Docker CLI', dockerVersion ? 'ok' : 'missing', dockerVersion ?? '无法执行', 'docker')
+    push('compose', 'Docker Compose', composeVersion ? 'ok' : 'missing', composeVersion ?? '插件不可用', 'docker')
+    push('buildx', 'Docker Buildx', buildxVersion ? 'ok' : 'missing', buildxVersion ?? '插件不可用', 'builds')
+  } else {
+    push('docker', 'Docker 工具链', 'missing', '未安装（由离线包安装脚本提供）', 'docker')
+  }
+
+  const pluginsDir = '/usr/local/libexec/container-plugins'
+  const plugins = existsSync(pluginsDir)
+    ? readdirSync(pluginsDir).filter(n => existsSync(join(pluginsDir, n, 'bin'))).sort()
+    : []
+  push('plugins', 'CLI 插件', plugins.length ? 'ok' : 'missing', plugins.length ? plugins.join('、') : '未安装', 'commands')
+
+  const mirrors = readRegistryMirrors()
+  push('mirror', '镜像加速', mirrors.length ? 'ok' : 'unknown',
+    mirrors.length ? mirrors.join('、') : '未配置，直连 Docker Hub', 'images')
+
+  const shim = '/usr/local/libexec/container/plugins/cluster/resources/cluster-shim'
+  push('cluster-shim', 'Kubernetes cluster-shim', existsSync(shim) ? 'ok' : 'missing',
+    existsSync(shim) ? '已安装' : '未安装（集群功能不可用）', 'clusters')
+
+  return { items }
+}
 
 const creations = creationService()
 
@@ -396,6 +469,10 @@ async function handleRequest(request, response) {
     }
     if (request.method === 'GET' && url.pathname === '/api/docker') {
       sendJSON(response, 200, await engineStatus())
+      return
+    }
+    if (request.method === 'GET' && url.pathname === '/api/software') {
+      sendJSON(response, 200, await softwareInventory())
       return
     }
     if (request.method === 'GET' && url.pathname === '/api/usb') {

@@ -1,6 +1,6 @@
 import {
   Activity, Box, Boxes, Cpu, Database, Hammer, HardDrive, Layers, LayoutDashboard,
-  Monitor, Network, PanelsTopLeft, SquareTerminal, Waypoints,
+  Monitor, Network, Package, PanelsTopLeft, SquareTerminal, Waypoints,
 } from '@lucide/vue'
 
 export const groups = [
@@ -23,6 +23,7 @@ export const groups = [
     { id: 'services', name: '服务', icon: Waypoints },
   ] },
   { name: '系统', items: [
+    { id: 'software', name: '软件', icon: Package },
     { id: 'commands', name: '运行时命令', icon: SquareTerminal },
     { id: 'devices', name: '设备与虚拟化', icon: Cpu },
   ] },
