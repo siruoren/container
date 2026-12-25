@@ -249,6 +249,37 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+      - name: Generate release changelog
+        run: |
+          # 相对上一个 intel-offline-* 发布 tag 的提交记录作为变更说明。
+          PREV_TAG="$(git describe --tags --match='intel-offline-*' --abbrev=0 2>/dev/null || true)"
+          if [ -n "${PREV_TAG}" ]; then
+            RANGE="${PREV_TAG}..HEAD"
+            echo "变更范围：${RANGE}"
+          else
+            RANGE="HEAD"
+            echo "没有历史发布 tag，列出最近提交"
+          fi
+          {
+            echo "macOS 15 Intel 离线安装包（分卷 500MB），构建自提交 \`$(git rev-parse --short HEAD)\`。"
+            echo ""
+            echo "### 安装方法"
+            echo ""
+            echo "将全部分卷下载到同一目录后解压："
+            echo ""
+            echo '```'
+            echo "zip -s 0 container-intel-offline-${RELEASE_VERSION}.zip --out full.zip"
+            echo "unzip full.zip"
+            echo "cd container-intel-offline-${RELEASE_VERSION}"
+            echo "./install-offline.sh"
+            echo '```'
+            echo ""
+            echo "### 变更记录${PREV_TAG:+（相对 ${PREV_TAG}）}"
+            echo ""
+            git log --no-decorate --oneline "${RANGE}" | head -30
+          } > release-body.md
+          cat release-body.md
+
       - name: Publish split volumes to GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
@@ -258,15 +289,7 @@ jobs:
           tag_name: intel-offline-${{ env.RELEASE_VERSION }}
           target_commitish: ${{ github.sha }}
           name: Intel Mac 离线安装包 ${{ env.RELEASE_VERSION }}
-          body: |
-            macOS 15 Intel 离线安装包（分卷 500MB）。
-            将全部分卷下载到同一目录后解压：
-            ```
-            zip -s 0 container-intel-offline-${{ env.RELEASE_VERSION }}.zip --out full.zip
-            unzip full.zip
-            cd container-intel-offline-${{ env.RELEASE_VERSION }}
-            ./install-offline.sh
-            ```
+          body_path: release-body.md
           # 不指定 token：action 默认使用工作流自身的 GITHUB_TOKEN。
           # 分卷串行上传（按 files 顺序），默认 Promise.all 并发上传同名
           # 附件时容易撞上 GitHub 资产元数据延迟可见的瞬时 404。
