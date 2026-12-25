@@ -63,7 +63,7 @@ BUILDER_TAG="${BUILDER_TAG:-0.13.3-multiarch.1}"
 echo "vminit  → ${VINIT_REF}:${VINIT_TAG}"
 echo "builder → ${BUILDER_REF}:${BUILDER_TAG}"
 
-step "1/6 安装 container（安装到 /usr/local，需要管理员密码）"
+step "1/7 安装 container（安装到 /usr/local，需要管理员密码）"
 sudo installer -pkg "${PKG_FILE}" -target /
 # 解压得到的文件可能带有隔离标记，移除后避免 Gatekeeper 限制
 xattr -dr com.apple.quarantine /usr/local/bin/container /usr/local/libexec/container 2>/dev/null || true
@@ -78,7 +78,7 @@ mkdir -p "$(dirname "${CONFIG_FILE}")"
 VINIT_IMAGE="${VINIT_REF}:${VINIT_TAG}"
 BUILDER_IMAGE="${BUILDER_REF}:${BUILDER_TAG}"
 
-step "2/6 写入占位镜像配置并启动 container 服务"
+step "2/7 写入占位镜像配置并启动 container 服务"
 if [ -f "${CONFIG_FILE}" ] && grep -Eq '^\s*\[(vminit|build)\]' "${CONFIG_FILE}"; then
     if grep -Eq "image\s*=\s*\"(${VINIT_GUARD}|${BUILDER_GUARD})\"" "${CONFIG_FILE}"; then
         echo "检测到上次未完成的安装（占位配置仍在），继续执行。"
@@ -104,14 +104,14 @@ fi
 # 首次启动无内核，用 "n" 应答联网下载提示；随后内核从本地离线包安装。
 echo n | container system start --timeout 120
 
-step "3/6 从离线包安装 amd64 Linux 内核"
+step "3/7 从离线包安装 amd64 Linux 内核"
 # --force 允许重跑覆盖上次安装留下的内核
 container system kernel set --force \
     --arch amd64 \
     --tar "${DEPS_DIR}/${KERNEL_TARBALL}" \
     --binary "${KERNEL_BINARY_PATH}"
 
-step "4/6 导入离线镜像（vminit / builder / alpine）"
+step "4/7 导入离线镜像（vminit / builder / alpine）"
 load_if_missing() {
     local archive="$1"
     shift
@@ -127,7 +127,60 @@ load_if_missing "vminit.tar" "${VINIT_IMAGE}"
 load_if_missing "builder.tar" "${BUILDER_IMAGE}"
 load_if_missing "alpine.tar" "alpine:3.22" "docker.io/library/alpine:3.22"
 
-step "5/6 把配置指向已导入的镜像并重启服务"
+step "5/7 安装 Docker 工具链（docker CLI / compose / buildx）"
+# 与 tools/docker/install-client.sh 同款布局：官方客户端装在用户目录的
+# 独立 DOCKER_CONFIG 树里，不污染用户已有的 Docker 配置。
+DOCKER_CLIENT="${HOME}/.local/share/container-intel/docker/client"
+mkdir -p "${DOCKER_CLIENT}/bin" "${DOCKER_CLIENT}/libexec" "${DOCKER_CLIENT}/cli-plugins"
+install -m 700 "${DEPS_DIR}/docker/docker" "${DOCKER_CLIENT}/libexec/docker"
+install -m 700 "${DEPS_DIR}/docker/docker-compose" "${DOCKER_CLIENT}/cli-plugins/docker-compose"
+install -m 700 "${DEPS_DIR}/docker/docker-buildx" "${DOCKER_CLIENT}/cli-plugins/docker-buildx"
+cat > "${DOCKER_CLIENT}/bin/docker" <<'WRAPPER'
+#!/bin/sh
+set -eu
+DOCKER_CONFIG=$(CDPATH='' cd -P -- "$(/usr/bin/dirname "$0")/.." && pwd -P)
+export DOCKER_CONFIG PATH="$DOCKER_CONFIG/bin:$PATH"
+case "${0##*/}" in
+    docker-compose) exec "$DOCKER_CONFIG/cli-plugins/docker-compose" "$@" ;;
+    *) exec "$DOCKER_CONFIG/libexec/docker" "$@" ;;
+esac
+WRAPPER
+cp "${DOCKER_CLIENT}/bin/docker" "${DOCKER_CLIENT}/bin/docker-compose"
+chmod 700 "${DOCKER_CLIENT}/bin/docker" "${DOCKER_CLIENT}/bin/docker-compose"
+"${DOCKER_CLIENT}/bin/docker" --version
+"${DOCKER_CLIENT}/bin/docker" compose version
+"${DOCKER_CLIENT}/bin/docker" buildx version
+
+# 注册 container CLI 插件：container compose / buildx / docker / ps
+PLUGINS_DIR="/usr/local/libexec/container-plugins"
+install_plugin() {
+    local command="$1" name="$2" shim="$3"
+    local dir="${PLUGINS_DIR}/${command}"
+    if [ -e "${dir}" ] && [ ! -f "${dir}/.container-intel-plugin" ]; then
+        echo "⚠️  已存在非本包安装的插件目录，跳过：${dir}"
+        return
+    fi
+    sudo mkdir -p "${dir}/bin"
+    sudo touch "${dir}/.container-intel-plugin"
+    sudo install -m 755 "${shim}" "${dir}/bin/${command}"
+    printf 'abstract = "Run %s"\nauthor = "Container Intel"\nversion = 0.1\n' "${name}" \
+        | sudo tee "${dir}/config.toml" >/dev/null
+}
+PS_SHIM="$(mktemp)"
+cat > "${PS_SHIM}" <<'EOF'
+#!/bin/sh
+# container ps：原生容器列表（container ls 的别名）
+exec /usr/local/bin/container ls "$@"
+EOF
+install_plugin "compose" "Docker Compose with the container-intel context" "${DEPS_DIR}/docker/container-plugin.sh"
+install_plugin "buildx" "Docker Buildx with the container-intel context" "${DEPS_DIR}/docker/container-plugin.sh"
+install_plugin "docker" "Docker CLI with the container-intel context" "${DEPS_DIR}/docker/container-plugin.sh"
+install_plugin "ps" "List containers (alias of container ls)" "${PS_SHIM}"
+rm -f "${PS_SHIM}"
+echo "注意：docker/compose/buildx 需要 Docker API 引擎，由本机控制台（GUI）提供，"
+echo "启动控制台后即可使用 docker --context container-intel、container compose 等命令。"
+
+step "6/7 把配置指向已导入的镜像并重启服务"
 if [ -f "${CONFIG_FILE}" ] && grep -Eq "image\s*=\s*\"(${VINIT_GUARD}|${BUILDER_GUARD})\"" "${CONFIG_FILE}"; then
     sed -i '' \
         -e "s|image = \"${VINIT_GUARD}\"|image = \"${VINIT_IMAGE}\"|" \
@@ -141,7 +194,7 @@ fi
 container system stop || true
 container system start --timeout 120
 
-step "6/6 离线验证"
+step "7/7 离线验证"
 RUN_OUTPUT="$(container run --rm --platform linux/amd64 alpine:3.22 uname -m)"
 echo "alpine:3.22 uname -m → ${RUN_OUTPUT}"
 [ "${RUN_OUTPUT}" = "x86_64" ] || fail "验证失败：容器架构不是 x86_64"
@@ -149,5 +202,7 @@ echo "alpine:3.22 uname -m → ${RUN_OUTPUT}"
 echo ""
 echo "✅ 安装完成，可完全离线使用："
 echo "   - 运行容器：container run --rm --platform linux/amd64 alpine:3.22 uname -m"
+echo "   - 查看容器：container ps 或 container ls"
 echo "   - 构建镜像：container builder start && container build -t demo ."
+echo "   - 编排服务：启动控制台后使用 container compose / docker --context container-intel compose up -d"
 echo "   - 卸载：/usr/local/bin/uninstall-container.sh"
