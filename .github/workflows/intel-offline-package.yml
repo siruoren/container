@@ -209,7 +209,7 @@ jobs:
             "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-darwin-x64.tar.gz"
           curl -fL --retry 3 -o /tmp/SHASUMS256.txt \
             "https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt"
-          grep "node-${NODE_VERSION}-darwin-x64.tar.gz" /tmp/SHASUMS256.txt | shasum -a 256 -c -
+          grep "node-${NODE_VERSION}-darwin-x64.tar.gz" /tmp/SHASUMS256.txt | (cd /tmp && shasum -a 256 -c -)
           mkdir -p deps/console
           cp /tmp/node.tar.gz deps/console/node-darwin-x64.tar.gz
           # server.mjs 相对引用 ../tools/docker/*.mjs，按仓库布局整体打包
