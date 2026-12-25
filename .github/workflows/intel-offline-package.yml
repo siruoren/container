@@ -151,6 +151,21 @@ jobs:
             echo "builder ${BUILDER_SOURCE} ${BUILDER_SHIM_VERSION}-${BUILDER_TAG_SUFFIX}"
           } > deps/offline-images.txt
 
+      - name: Statically link liblzma for relocatable binaries
+        run: |
+          # containerization 的 CArchive 目标链接 -llzma。runner 上 linker 命中
+          # Homebrew 的 liblzma dylib（install_name 为绝对 keg 路径
+          # /usr/local/opt/xz/lib/liblzma.5.dylib），目标机器没有 brew xz 时
+          # dyld 直接崩溃。unlink 后只把静态库放进 /usr/local/lib，ld 改为
+          # 静态链接，产出的二进制不再依赖任何 brew 动态库。
+          brew list --versions xz >/dev/null 2>&1 || brew install xz
+          test -f /usr/local/opt/xz/lib/liblzma.a || {
+            echo "::error::brew xz keg does not ship liblzma.a"
+            exit 1
+          }
+          brew unlink xz
+          cp /usr/local/opt/xz/lib/liblzma.a /usr/local/lib/liblzma.a
+
       - name: Build release binaries and installer package
         run: |
           make container \
@@ -158,6 +173,21 @@ jobs:
             CLUSTER_SHIM_BINARY=cluster-shim/bin/cluster-shim \
             RELEASE_VERSION="${RELEASE_VERSION}"
           ls -la "bin/release/container-installer-unsigned.pkg"
+
+      - name: Verify no Homebrew dylib dependencies
+        run: |
+          # 任何指向 /usr/local/opt 或 /opt/homebrew 的 dylib 依赖都会让离线包
+          # 在没有 Homebrew 的机器上无法启动，构建必须直接失败。
+          BAD=0
+          while IFS= read -r bin; do
+            if otool -L "$bin" | grep -Eq "/usr/local/opt/|/opt/homebrew/"; then
+              echo "::error::$bin links a Homebrew dylib:"
+              otool -L "$bin" | grep -E "/usr/local/opt/|/opt/homebrew/"
+              BAD=1
+            fi
+          done < <(find bin libexec -type f -exec sh -c 'file "$1" | grep -q Mach-O' _ {} \; -print)
+          [ "$BAD" = "0" ] || exit 1
+          echo "OK: all binaries are free of Homebrew dylib dependencies"
 
       - name: Assemble offline package
         run: |
