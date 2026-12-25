@@ -50,6 +50,35 @@ MIRROR="${MIRROR#https://}"
 MIRROR="${MIRROR#http://}"
 MIRROR="${MIRROR%/}"
 
+# 常用 Docker Hub 镜像加速站，交互式选择；--mirror 仍可指定任意自定义域名
+KNOWN_MIRRORS=(
+    "docker.1ms.run"
+    "proxy.1panel.live"
+    "docker.1panel.live"
+    "dockerhub.azk8s.cn"
+    "hub-mirror.c.163.com"
+)
+if [ -z "${MIRROR}" ] && [ -t 0 ]; then
+    echo ""
+    echo "是否配置 Docker Hub 镜像加速（类似 Docker 的 registry-mirrors）？"
+    i=1
+    for m in "${KNOWN_MIRRORS[@]}"; do
+        echo "  ${i}. ${m}"
+        i=$((i + 1))
+    done
+    echo "  0. 跳过（直连 Docker Hub）"
+    printf '请选择 [0-%d]: ' "${#KNOWN_MIRRORS[@]}"
+    read -r choice || choice=0
+    case "${choice}" in
+        [1-9])
+            if [ "${choice}" -le "${#KNOWN_MIRRORS[@]}" ]; then
+                MIRROR="${KNOWN_MIRRORS[$((choice - 1))]}"
+            fi
+            ;;
+    esac
+fi
+[ -n "${MIRROR}" ] && echo "镜像加速地址：${MIRROR}" || echo "未配置镜像加速，直连 Docker Hub。"
+
 step() {
     echo ""
     echo "==> $*"
