@@ -106,6 +106,25 @@ jobs:
           echo "::error::No suitable Xcode (26.1.1+) found on the runner"
           exit 1
 
+      - name: Clean up loop-named prereleases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 历史版本曾用 git describe 生成版本号，发布 tag 又以 intel-offline-
+          # 开头，导致 intel-offline-intel-offline-... 的套娃命名。这里自动
+          # 删除所有循环命名的 release 及其 tag，放在构建前执行，即使后续
+          # 步骤失败也能完成清理。
+          TAGS="$(gh release list --repo "$GITHUB_REPOSITORY" --json tagName \
+            --jq '.[] | select(.tagName | startswith("intel-offline-intel-offline")) | .tagName')"
+          if [ -z "${TAGS}" ]; then
+            echo "No loop-named releases found"
+            exit 0
+          fi
+          while IFS= read -r tag; do
+            echo "Deleting release ${tag}"
+            gh release delete "${tag}" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+          done <<< "${TAGS}"
+
       - name: Download cluster-shim
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
