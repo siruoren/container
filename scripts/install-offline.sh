@@ -32,6 +32,24 @@ fail() {
     exit 1
 }
 
+MIRROR="${CONTAINER_REGISTRY_MIRROR:-}"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --mirror)
+            [ $# -ge 2 ] || fail "--mirror 需要一个域名参数，例如 --mirror docker.m.daocloud.io"
+            MIRROR="$2"
+            shift 2
+            ;;
+        *)
+            fail "未知参数：$1（仅支持 --mirror <镜像加速域名>）"
+            ;;
+    esac
+done
+# 允许用户粘贴 https:// 前缀或结尾斜杠，统一成裸域名
+MIRROR="${MIRROR#https://}"
+MIRROR="${MIRROR#http://}"
+MIRROR="${MIRROR%/}"
+
 step() {
     echo ""
     echo "==> $*"
@@ -189,6 +207,19 @@ if [ -f "${CONFIG_FILE}" ] && grep -Eq "image\s*=\s*\"(${VINIT_GUARD}|${BUILDER_
     echo "已更新 $(basename "${CONFIG_FILE}")："
     grep -A1 '^\[vminit\]' "${CONFIG_FILE}"
     grep -A1 '^\[build\]' "${CONFIG_FILE}"
+fi
+
+if [ -n "${MIRROR}" ]; then
+    if grep -Eq '^\s*\[registry\]' "${CONFIG_FILE}" 2>/dev/null; then
+        echo "⚠️  ${CONFIG_FILE} 已包含 [registry] 配置，跳过镜像加速写入。"
+    else
+        cat >> "${CONFIG_FILE}" <<EOF
+
+[registry]
+mirror = "${MIRROR}"
+EOF
+        echo "已配置镜像加速：docker.io 的拉取将重定向到 ${MIRROR}（类似 Docker registry-mirrors）。"
+    fi
 fi
 
 container system stop || true

@@ -132,7 +132,20 @@ extension ClientImage {
         // Handle adding the :latest tag if it isn't specified,
         // as well as adding the "library/" repository if it isn't set only if the host is docker.io
         updatedReference.normalize()
-        return updatedReference.description
+
+        // Redirect docker.io pulls to the configured mirror domain, Docker
+        // registry-mirrors style, keeping the library/ normalization above.
+        var normalized = updatedReference.description
+        if let mirror = containerSystemConfig.registry.mirror, !mirror.isEmpty {
+            for host in [dockerRegistryHost, legacyDockerRegistryHost] {
+                let prefix = "\(host)/"
+                if normalized.hasPrefix(prefix) {
+                    normalized = "\(mirror)/" + normalized.dropFirst(prefix.count)
+                    break
+                }
+            }
+        }
+        return normalized
     }
 
     public static func denormalizeReference(_ ref: String, containerSystemConfig: ContainerSystemConfig) throws -> String {
