@@ -114,11 +114,14 @@ jobs:
 
       - name: Resolve package version
         run: |
+          # 不能用 git describe：本工作流发布的 tag 名以 intel-offline- 开头，
+          # 下一次构建会解析出 intel-offline-<旧tag>-N-<sha> 并再次嵌进新 tag，
+          # 版本号无限变长。固定用 7 位短 SHA，或手动触发时传入的版本号。
           INPUT="${{ inputs.release_version }}"
           if [ -n "$INPUT" ]; then
             VERSION="$INPUT"
           else
-            VERSION="$(git describe --tags --always)"
+            VERSION="${GITHUB_SHA::7}"
           fi
           echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
           echo "Package version: ${VERSION}"
