@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   Boxes, CircleAlert, CircleCheck, CircleDashed, Cpu, Globe, Layers, Package,
-  Plug, PanelsTopLeft,
+  Plug, PanelsTopLeft, Plus, X,
 } from '@lucide/vue'
-import { fetchSoftware, type SoftwareItem } from './api'
+import { fetchSoftware, saveRegistryMirrors, type SoftwareItem } from './api'
+import Modal from './Modal.vue'
 
 defineEmits<{ (event: 'navigate', view: string): void }>()
 
 const items = ref<SoftwareItem[]>([])
+const mirrors = ref<string[]>([])
 const loaded = ref(false)
 
 const icons: Record<string, typeof Package> = {
@@ -28,15 +30,63 @@ const statusText: Record<SoftwareItem['status'], string> = {
   unknown: '未配置',
 }
 
-onMounted(async () => {
+const KNOWN_MIRRORS = [
+  'docker.1ms.run',
+  'proxy.1panel.live',
+  'docker.1panel.live',
+  'dockerhub.azk8s.cn',
+  'hub-mirror.c.163.com',
+]
+
+const editing = ref(false)
+const draft = ref('')
+const saving = ref(false)
+const failure = ref('')
+
+const mirrorItem = computed(() => items.value.find(item => item.id === 'mirror'))
+
+async function load() {
   try {
-    items.value = await fetchSoftware()
+    const data = await fetchSoftware()
+    items.value = data.items
+    mirrors.value = data.mirrors
   } catch {
     items.value = []
   } finally {
     loaded.value = true
   }
-})
+}
+
+function openEditor() {
+  draft.value = mirrors.value.join('\n')
+  failure.value = ''
+  editing.value = true
+}
+
+function addKnown(mirror: string) {
+  const current = draft.value.split('\n').map(line => line.trim()).filter(Boolean)
+  if (!current.includes(mirror)) current.push(mirror)
+  draft.value = current.join('\n')
+}
+
+async function save() {
+  const parsed = draft.value.split('\n').map(line => line.trim().replace(/^https?:\/\//, '').replace(/\/$/, ''))
+    .filter(Boolean)
+  saving.value = true
+  failure.value = ''
+  try {
+    const data = await saveRegistryMirrors(parsed)
+    items.value = data.items
+    mirrors.value = data.mirrors
+    editing.value = false
+  } catch (error) {
+    failure.value = error instanceof Error ? error.message : String(error)
+  } finally {
+    saving.value = false
+  }
+}
+
+onMounted(load)
 </script>
 
 <template>
@@ -66,9 +116,33 @@ onMounted(async () => {
           </span>
         </header>
         <p class="software-detail">{{ item.detail }}</p>
-        <footer v-if="item.view" class="software-open">打开相关页面 →</footer>
+        <footer v-if="item.view || item.id === 'mirror'" class="software-actions">
+          <button v-if="item.view" class="software-open" type="button" @click.stop="$emit('navigate', item.view)">打开相关页面 →</button>
+          <button v-if="item.id === 'mirror'" class="software-open" type="button" @click.stop="openEditor">配置镜像加速</button>
+        </footer>
       </article>
     </div>
+
+    <Modal :title="'镜像加速配置'" :busy="saving" @close="editing = false">
+      <div class="stack">
+        <p class="mirror-hint">拉取 Docker Hub 镜像时自动探测下列地址并使用第一个可连通的；全部不可达时直连 Docker Hub。每行一个域名。</p>
+        <textarea v-model="draft" class="mirror-editor" rows="6" spellcheck="false" aria-label="镜像加速地址列表" />
+        <div class="mirror-chips" role="group" aria-label="常用镜像加速站">
+          <button
+            v-for="mirror in KNOWN_MIRRORS"
+            :key="mirror"
+            class="mirror-chip"
+            type="button"
+            @click="addKnown(mirror)"
+          ><Plus :size="13" />{{ mirror }}</button>
+        </div>
+        <p v-if="failure" class="mirror-failure" role="alert">{{ failure }}</p>
+        <div class="mirror-buttons">
+          <button class="btn" type="button" :disabled="saving" @click="editing = false">取消</button>
+          <button class="btn primary" type="button" :disabled="saving" @click="save">{{ saving ? '正在保存…' : '保存' }}</button>
+        </div>
+      </div>
+    </Modal>
   </section>
 </template>
 
@@ -150,6 +224,11 @@ onMounted(async () => {
   color: #d97706;
 }
 
+.software-actions {
+  display: flex;
+  gap: 10px;
+}
+
 .software-detail {
   margin: 0;
   font-size: 12px;
@@ -160,5 +239,56 @@ onMounted(async () => {
 .software-open {
   font-size: 12px;
   color: var(--accent, #2563eb);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.mirror-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted, #6b7280);
+}
+
+.mirror-editor {
+  width: 100%;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+
+.mirror-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mirror-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #e5e7eb);
+  background: none;
+  cursor: pointer;
+}
+
+.mirror-chip:hover {
+  border-color: var(--accent, #2563eb);
+}
+
+.mirror-failure {
+  margin: 0;
+  font-size: 13px;
+  color: #dc2626;
+}
+
+.mirror-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
 }
 </style>

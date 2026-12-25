@@ -1,6 +1,6 @@
 import http from 'node:http'
 import { execFile } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir, totalmem } from 'node:os'
 import { join } from 'node:path'
@@ -35,6 +35,30 @@ function readRegistryMirrors() {
 const probeBinary = (file, args) => new Promise(resolve => {
   execFile(file, args, { timeout: 8000 }, (error, stdout) => resolve(error ? null : String(stdout).trim()))
 })
+
+function writeRegistryMirrors(mirrors) {
+  const dir = join(homedir(), '.config', 'container')
+  const configPath = join(dir, 'config.toml')
+  let raw = ''
+  try {
+    raw = readFileSync(configPath, 'utf8')
+  } catch {}
+  const lines = raw.split('\n')
+  const cleaned = mirrors.map(m => `"${m}"`).join(', ')
+  const start = lines.findIndex(l => l.trim() === '[registry]')
+  if (start >= 0) {
+    let end = lines.findIndex((l, i) => i > start && /^\s*\[/.test(l))
+    if (end < 0) end = lines.length
+    const section = lines.slice(start, end).filter(l => !/^\s*(mirrors|mirror)\s*=/.test(l))
+    if (mirrors.length) section.splice(1, 0, `mirrors = [${cleaned}]`)
+    lines.splice(start, end - start, ...section)
+  } else if (mirrors.length) {
+    while (lines.length && lines[lines.length - 1].trim() === '') lines.pop()
+    lines.push('', '[registry]', `mirrors = [${cleaned}]`)
+  }
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(configPath, `${lines.join('\n')}\n`)
+}
 
 async function softwareInventory() {
   const home = homedir()
@@ -81,7 +105,7 @@ async function softwareInventory() {
 
   const mirrors = readRegistryMirrors()
   push('mirror', '镜像加速', mirrors.length ? 'ok' : 'unknown',
-    mirrors.length ? mirrors.join('、') : '未配置，直连 Docker Hub', 'images')
+    mirrors.length ? mirrors.join('、') : '未配置，直连 Docker Hub')
 
   const shim = '/usr/local/libexec/container/plugins/cluster/resources/cluster-shim'
   push('cluster-shim', 'Kubernetes cluster-shim', existsSync(shim) ? 'ok' : 'missing',
@@ -507,6 +531,14 @@ async function handleRequest(request, response) {
     }
     if (url.pathname === '/api/dns/action') {
       sendJSON(response, 200, await dnsAction(body))
+      return
+    }
+    if (url.pathname === '/api/registry/mirrors') {
+      const mirrors = Array.isArray(body?.mirrors)
+        ? body.mirrors.map(m => String(m).trim()).filter(Boolean)
+        : []
+      writeRegistryMirrors(mirrors)
+      sendJSON(response, 200, await softwareInventory())
       return
     }
     if (url.pathname === '/api/machines/packages') {

@@ -80,7 +80,15 @@ export function fetchDNS() {
 
 /** 读取离线安装的软件组件清单。 */
 export function fetchSoftware() {
-  return request<{ items: SoftwareItem[] }>('/api/software').then(data => data.items)
+  return request<{ items: SoftwareItem[]; mirrors: string[] }>('/api/software')
+}
+
+/** 保存 Docker Hub 镜像加速地址列表。 */
+export function saveRegistryMirrors(mirrors: string[]) {
+  return request<{ items: SoftwareItem[]; mirrors: string[] }>('/api/registry/mirrors', {
+    method: 'POST',
+    body: JSON.stringify({ mirrors }),
+  })
 }
 
 export interface SoftwareItem {
