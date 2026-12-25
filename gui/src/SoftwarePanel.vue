@@ -2,9 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   Boxes, CircleAlert, CircleCheck, CircleDashed, Cpu, Globe, Layers, Package,
-  Plug, PanelsTopLeft, Plus, X,
+  Plug, PanelsTopLeft, Plus, Power, Trash2, X,
 } from '@lucide/vue'
-import { fetchSoftware, saveRegistryMirrors, type SoftwareItem } from './api'
+import { fetchAutostart, fetchSoftware, saveRegistryMirrors, setAutostart, uninstallApp,
+  type AutostartStatus, type SoftwareItem } from './api'
 import Modal from './Modal.vue'
 
 defineEmits<{ (event: 'navigate', view: string): void }>()
@@ -12,6 +13,15 @@ defineEmits<{ (event: 'navigate', view: string): void }>()
 const items = ref<SoftwareItem[]>([])
 const mirrors = ref<string[]>([])
 const loaded = ref(false)
+const autostart = ref<AutostartStatus | null>(null)
+const toggling = ref(false)
+
+const confirming = ref(false)
+const removeConfig = ref(true)
+const removeData = ref(true)
+const uninstalling = ref(false)
+const uninstallSteps = ref<string[]>([])
+const uninstallDone = ref(false)
 
 const icons: Record<string, typeof Package> = {
   container: Package,
@@ -55,6 +65,38 @@ async function load() {
   } finally {
     loaded.value = true
   }
+  try {
+    autostart.value = await fetchAutostart()
+  } catch {
+    autostart.value = null
+  }
+}
+
+async function toggleAutostart() {
+  if (!autostart.value || toggling.value) return
+  toggling.value = true
+  try {
+    autostart.value = await setAutostart(!autostart.value.enabled)
+  } finally {
+    toggling.value = false
+  }
+}
+
+async function runUninstall() {
+  if (uninstalling.value) return
+  uninstalling.value = true
+  uninstallSteps.value = []
+  try {
+    const result = await uninstallApp({ removeConfig: removeConfig.value, removeData: removeData.value })
+    uninstallSteps.value = result.steps
+    uninstallDone.value = true
+    if (result.ok) await load()
+  } catch (error) {
+    uninstallSteps.value = [error instanceof Error ? error.message : String(error)]
+    uninstallDone.value = true
+  } finally {
+    uninstalling.value = false
+  }
 }
 
 function openEditor() {
@@ -93,6 +135,29 @@ onMounted(load)
   <section class="panel software" aria-label="软件">
     <p v-if="loaded && !items.length" class="software-empty">暂未检测到软件组件，请先运行离线包安装脚本。</p>
     <div v-else class="software-grid">
+      <article v-if="autostart" class="software-card" :class="autostart.enabled ? 'ok' : 'unknown'">
+        <header class="software-head">
+          <span class="software-icon" aria-hidden="true"><Power :size="22" /></span>
+          <h3>开机自启动</h3>
+          <span class="software-status" :class="autostart.enabled ? 'ok' : 'unknown'">
+            <CircleCheck v-if="autostart.enabled" :size="14" />
+            <CircleDashed v-else :size="14" />
+            {{ autostart.enabled ? '已开启' : '未开启' }}
+          </span>
+        </header>
+        <p class="software-detail">{{ autostart.detail }}</p>
+        <footer class="software-actions">
+          <button
+            class="btn"
+            :class="{ primary: !autostart.enabled }"
+            type="button"
+            :disabled="toggling || (!autostart.enabled && !autostart.canEnable)"
+            @click="toggleAutostart"
+          >
+            {{ toggling ? '正在切换…' : autostart.enabled ? '关闭自启动' : '开启自启动' }}
+          </button>
+        </footer>
+      </article>
       <article
         v-for="item in items"
         :key="item.id"
@@ -141,6 +206,48 @@ onMounted(load)
           <button class="btn" type="button" :disabled="saving" @click="editing = false">取消</button>
           <button class="btn primary" type="button" :disabled="saving" @click="save">{{ saving ? '正在保存…' : '保存' }}</button>
         </div>
+      </div>
+    </Modal>
+    <div class="uninstall-zone">
+      <button class="btn danger" type="button" @click="confirming = true; uninstallDone = false; uninstallSteps = []">
+        <Trash2 :size="15" />一键卸载
+      </button>
+      <span class="uninstall-hint">移除程序、开机自启动，并可选清理配置与镜像缓存</span>
+    </div>
+
+    <Modal title="一键卸载 container" :busy="uninstalling" @close="!uninstalling && (confirming = false)">
+      <div class="stack">
+        <template v-if="!uninstallDone">
+          <p class="uninstall-hint">将执行以下操作：</p>
+          <ul class="uninstall-list">
+            <li>停止 container 服务并移除开机自启动</li>
+            <li>弹出管理员密码授权，移除 /usr/local 中的程序文件与插件</li>
+            <li>移除 Web 控制台与 Docker 工具链（含内置 Node 运行时）</li>
+          </ul>
+          <label class="uninstall-option">
+            <input v-model="removeConfig" type="checkbox" :disabled="uninstalling" />
+            删除配置文件（~/.config/container，含镜像加速设置）
+          </label>
+          <label class="uninstall-option">
+            <input v-model="removeData" type="checkbox" :disabled="uninstalling" />
+            删除容器、镜像与内核缓存（不可恢复）
+          </label>
+          <p class="uninstall-hint">卸载过程中请勿关闭本页面；macOS 会弹出管理员密码输入框。</p>
+          <div class="mirror-buttons">
+            <button class="btn" type="button" :disabled="uninstalling" @click="confirming = false">取消</button>
+            <button class="btn danger" type="button" :disabled="uninstalling" @click="runUninstall">
+              {{ uninstalling ? '正在卸载…' : '确认卸载' }}
+            </button>
+          </div>
+        </template>
+        <template v-else>
+          <ul class="uninstall-list">
+            <li v-for="step in uninstallSteps" :key="step">{{ step }}</li>
+          </ul>
+          <div class="mirror-buttons">
+            <button class="btn primary" type="button" @click="confirming = false">完成</button>
+          </div>
+        </template>
       </div>
     </Modal>
   </section>
@@ -290,5 +397,45 @@ onMounted(load)
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+.uninstall-zone {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border, #e5e7eb);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.uninstall-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+
+.uninstall-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.uninstall-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.btn.danger {
+  color: #dc2626;
+  border-color: #dc2626;
+}
+
+.btn.danger:hover {
+  background: rgba(220, 38, 38, 0.08);
 }
 </style>

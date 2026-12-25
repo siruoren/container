@@ -17,6 +17,8 @@ import { saveMachineSettings } from './machineSettings.mjs'
 import { updateMachinePackages } from './machinePackages.mjs'
 import { dnsSettings, dnsAction } from './dns.mjs'
 import { creationService } from './machineCreation.mjs'
+import { autostartStatus, setAutostart } from './autostart.mjs'
+import { uninstallEverything, uninstallInventory } from './uninstall.mjs'
 
 // 软件面板：汇总本机离线安装的组件状态
 function readRegistryMirrors() {
@@ -499,6 +501,14 @@ async function handleRequest(request, response) {
       sendJSON(response, 200, await softwareInventory())
       return
     }
+    if (request.method === 'GET' && url.pathname === '/api/autostart') {
+      sendJSON(response, 200, autostartStatus())
+      return
+    }
+    if (request.method === 'GET' && url.pathname === '/api/uninstall') {
+      sendJSON(response, 200, uninstallInventory())
+      return
+    }
     if (request.method === 'GET' && url.pathname === '/api/usb') {
       sendJSON(response, 200, await usbStatus())
       return
@@ -539,6 +549,17 @@ async function handleRequest(request, response) {
         : []
       writeRegistryMirrors(mirrors)
       sendJSON(response, 200, await softwareInventory())
+      return
+    }
+    if (url.pathname === '/api/autostart') {
+      sendJSON(response, 200, await setAutostart(body?.enabled === true))
+      return
+    }
+    if (url.pathname === '/api/uninstall') {
+      sendJSON(response, 200, await uninstallEverything({
+        removeConfig: body?.removeConfig !== false,
+        removeData: body?.removeData === true,
+      }))
       return
     }
     if (url.pathname === '/api/machines/packages') {

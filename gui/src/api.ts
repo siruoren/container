@@ -91,6 +91,54 @@ export function saveRegistryMirrors(mirrors: string[]) {
   })
 }
 
+export interface AutostartStatus {
+  enabled: boolean
+  label: string
+  path: string
+  detail: string
+  canEnable: boolean
+}
+
+/** 查询开机自启动状态。 */
+export function fetchAutostart() {
+  return request<AutostartStatus>('/api/autostart')
+}
+
+/** 设置开机自启动（写入或移除用户级 LaunchAgent）。 */
+export function setAutostart(enabled: boolean) {
+  return request<AutostartStatus>('/api/autostart', {
+    method: 'POST',
+    body: JSON.stringify({ enabled }),
+  })
+}
+
+export interface UninstallInventory {
+  cli: boolean
+  uninstaller: boolean
+  console: boolean
+  docker: boolean
+  appData: boolean
+  config: boolean
+}
+
+/** 查询本机可卸载的组件。 */
+export function fetchUninstallInventory() {
+  return request<UninstallInventory>('/api/uninstall')
+}
+
+export interface UninstallResult {
+  ok: boolean
+  steps: string[]
+}
+
+/** 一键卸载 container 及其配置缓存（需要管理员授权）。 */
+export function uninstallApp(options: { removeConfig: boolean; removeData: boolean }) {
+  return request<UninstallResult>('/api/uninstall', {
+    method: 'POST',
+    body: JSON.stringify(options),
+  })
+}
+
 export interface SoftwareItem {
   id: string
   name: string
