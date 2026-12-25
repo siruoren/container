@@ -83,7 +83,7 @@ jobs:
     timeout-minutes: 150
     runs-on: macos-15-intel
     permissions:
-      contents: read
+      contents: write
     env:
       BUILD_CONFIGURATION: release
     steps:
@@ -176,10 +176,32 @@ jobs:
           echo "=== 分卷内容预览 ==="
           zip -sf "outputs/container-intel-offline-${RELEASE_VERSION}.zip" | head -20
 
-      - name: Upload offline package
+      - name: Upload offline package artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: container-intel-offline-${{ env.RELEASE_VERSION }}
           path: outputs
           retention-days: 90
           if-no-files-found: error
+
+      - name: Publish split volumes to GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        with:
+          token: ${{ github.token }}
+          tag_name: intel-offline-${{ env.RELEASE_VERSION }}
+          name: Intel Mac 离线安装包 ${{ env.RELEASE_VERSION }}
+          body: |
+            macOS 15 Intel 离线安装包（分卷 500MB）。
+            将全部分卷下载到同一目录后解压：
+            ```
+            zip -s 0 container-intel-offline-${{ env.RELEASE_VERSION }}.zip --out full.zip
+            unzip full.zip
+            cd container-intel-offline-${{ env.RELEASE_VERSION }}
+            ./install-offline.sh
+            ```
+          draft: false
+          prerelease: true
+          make_latest: false
+          fail_on_unmatched_files: true
+          files: |
+            outputs/container-intel-offline-*
