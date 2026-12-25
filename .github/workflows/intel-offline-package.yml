@@ -187,8 +187,11 @@ jobs:
       - name: Publish split volumes to GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
-          token: ${{ github.token }}
+          # 必须显式指定 target_commitish：该参数默认指向「仓库默认分支」，
+          # 而这里构建的是 intel-macos-support 分支的提交，不指定会导致
+          # tag 指向默认分支的 HEAD。
           tag_name: intel-offline-${{ env.RELEASE_VERSION }}
+          target_commitish: ${{ github.sha }}
           name: Intel Mac 离线安装包 ${{ env.RELEASE_VERSION }}
           body: |
             macOS 15 Intel 离线安装包（分卷 500MB）。
@@ -199,6 +202,10 @@ jobs:
             cd container-intel-offline-${{ env.RELEASE_VERSION }}
             ./install-offline.sh
             ```
+          # 不指定 token：action 默认使用工作流自身的 GITHUB_TOKEN。
+          # 分卷串行上传（按 files 顺序），默认 Promise.all 并发上传同名
+          # 附件时容易撞上 GitHub 资产元数据延迟可见的瞬时 404。
+          preserve_order: true
           draft: false
           prerelease: true
           make_latest: false
