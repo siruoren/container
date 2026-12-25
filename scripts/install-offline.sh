@@ -36,21 +36,29 @@ MIRROR="${CONTAINER_REGISTRY_MIRROR:-}"
 while [ $# -gt 0 ]; do
     case "$1" in
         --mirror)
-            [ $# -ge 2 ] || fail "--mirror 需要一个域名参数，例如 --mirror docker.m.daocloud.io"
+            [ $# -ge 2 ] || fail "--mirror 需要参数，例如 --mirror docker.1ms.run,proxy.1panel.live"
             MIRROR="$2"
             shift 2
             ;;
         *)
-            fail "未知参数：$1（仅支持 --mirror <镜像加速域名>）"
+            fail "未知参数：$1（仅支持 --mirror <镜像加速域名，多个用逗号分隔>）"
             ;;
     esac
 done
-# 允许用户粘贴 https:// 前缀或结尾斜杠，统一成裸域名
+# 允许用户粘贴 https:// 前缀或结尾斜杠，统一成裸域名；逗号分隔展开为数组
 MIRROR="${MIRROR#https://}"
 MIRROR="${MIRROR#http://}"
 MIRROR="${MIRROR%/}"
+MIRRORS=()
+OLDIFS="$IFS"
+IFS=','
+for m in ${MIRROR}; do
+    m="${m#https://}"; m="${m#http://}"; m="${m%/}"; m="${m# }"; m="${m% }"
+    [ -n "$m" ] && MIRRORS+=("$m")
+done
+IFS="$OLDIFS"
 
-# 常用 Docker Hub 镜像加速站，交互式选择；--mirror 仍可指定任意自定义域名
+# 常用 Docker Hub 镜像加速站，交互式多选；--mirror 仍可指定任意自定义域名
 KNOWN_MIRRORS=(
     "docker.1ms.run"
     "proxy.1panel.live"
@@ -58,26 +66,58 @@ KNOWN_MIRRORS=(
     "dockerhub.azk8s.cn"
     "hub-mirror.c.163.com"
 )
-if [ -z "${MIRROR}" ] && [ -t 0 ]; then
+if [ -t 0 ]; then
     echo ""
-    echo "是否配置 Docker Hub 镜像加速（类似 Docker 的 registry-mirrors）？"
+    echo "是否配置 Docker Hub 镜像加速（类似 Docker 的 registry-mirrors，支持多个，"
+    echo "拉取时自动探测并使用第一个可连通的地址）？"
     i=1
     for m in "${KNOWN_MIRRORS[@]}"; do
         echo "  ${i}. ${m}"
         i=$((i + 1))
     done
     echo "  0. 跳过（直连 Docker Hub）"
-    printf '请选择 [0-%d]: ' "${#KNOWN_MIRRORS[@]}"
+    printf '请输入编号，多选用逗号分隔（如 1,3；all=全部；0=跳过）: '
     read -r choice || choice=0
     case "${choice}" in
-        [1-9])
-            if [ "${choice}" -le "${#KNOWN_MIRRORS[@]}" ]; then
-                MIRROR="${KNOWN_MIRRORS[$((choice - 1))]}"
-            fi
+        0|"")
+            ;;
+        all|ALL)
+            for m in "${KNOWN_MIRRORS[@]}"; do MIRRORS+=("$m"); done
+            ;;
+        *)
+            OLDIFS="$IFS"
+            IFS=','
+            for c in ${choice}; do
+                c="${c# }"; c="${c% }"
+                case "${c}" in
+                    ''|*[!0-9]*)
+                        echo "忽略非数字选项：${c}"
+                        continue
+                        ;;
+                esac
+                if [ "${c}" -ge 1 ] && [ "${c}" -le "${#KNOWN_MIRRORS[@]}" ]; then
+                    MIRRORS+=("${KNOWN_MIRRORS[$((c - 1))]}")
+                else
+                    echo "忽略超出范围的选项：${c}"
+                fi
+            done
+            IFS="$OLDIFS"
             ;;
     esac
 fi
-[ -n "${MIRROR}" ] && echo "镜像加速地址：${MIRROR}" || echo "未配置镜像加速，直连 Docker Hub。"
+# 去重，保持顺序
+if [ "${#MIRRORS[@]}" -gt 0 ]; then
+    UNIQUE=()
+    for m in "${MIRRORS[@]}"; do
+        dup=""
+        for u in "${UNIQUE[@]:-}"; do [ "$u" = "$m" ] && dup=1; done
+        [ -z "$dup" ] && UNIQUE+=("$m")
+    done
+    MIRRORS=("${UNIQUE[@]}")
+    echo "已选择的镜像加速（拉取时自动探测可用性）：${MIRRORS[*]}"
+else
+    echo "未配置镜像加速，直连 Docker Hub。"
+fi
 
 step() {
     echo ""
@@ -238,16 +278,21 @@ if [ -f "${CONFIG_FILE}" ] && grep -Eq "image\s*=\s*\"(${VINIT_GUARD}|${BUILDER_
     grep -A1 '^\[build\]' "${CONFIG_FILE}"
 fi
 
-if [ -n "${MIRROR}" ]; then
+if [ "${#MIRRORS[@]}" -gt 0 ]; then
     if grep -Eq '^\s*\[registry\]' "${CONFIG_FILE}" 2>/dev/null; then
         echo "⚠️  ${CONFIG_FILE} 已包含 [registry] 配置，跳过镜像加速写入。"
     else
+        TOML_LIST=""
+        for m in "${MIRRORS[@]}"; do
+            [ -n "${TOML_LIST}" ] && TOML_LIST+=", "
+            TOML_LIST+="\"${m}\""
+        done
         cat >> "${CONFIG_FILE}" <<EOF
 
 [registry]
-mirror = "${MIRROR}"
+mirrors = [${TOML_LIST}]
 EOF
-        echo "已配置镜像加速：docker.io 的拉取将重定向到 ${MIRROR}（类似 Docker registry-mirrors）。"
+        echo "已配置镜像加速：docker.io 拉取时自动探测并使用第一个可连通的地址。"
     fi
 fi
 

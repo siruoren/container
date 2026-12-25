@@ -132,20 +132,81 @@ extension ClientImage {
         // Handle adding the :latest tag if it isn't specified,
         // as well as adding the "library/" repository if it isn't set only if the host is docker.io
         updatedReference.normalize()
+        return updatedReference.description
+    }
 
-        // Redirect docker.io pulls to the configured mirror domain, Docker
-        // registry-mirrors style, keeping the library/ normalization above.
-        var normalized = updatedReference.description
-        if let mirror = containerSystemConfig.registry.mirror, !mirror.isEmpty {
-            for host in [dockerRegistryHost, legacyDockerRegistryHost] {
-                let prefix = "\(host)/"
-                if normalized.hasPrefix(prefix) {
-                    normalized = "\(mirror)/" + normalized.dropFirst(prefix.count)
-                    break
-                }
+    /// Picks the first reachable Docker Hub mirror from the configured list,
+    /// Docker registry-mirrors style. The result is cached for 10 minutes so
+    /// repeated pulls do not re-probe; an all-failed probe is cached as well,
+    /// letting pulls go direct to Docker Hub until the cache expires.
+    public static func resolveRegistryMirror(containerSystemConfig: ContainerSystemConfig) async -> String? {
+        let mirrors = containerSystemConfig.registry.mirrors
+        guard !mirrors.isEmpty else {
+            return nil
+        }
+        let cache = MirrorProbeCache.shared
+        if let entry = await cache.entry, Date().timeIntervalSince(entry.timestamp) < Self.mirrorCacheTTL {
+            return entry.mirror
+        }
+        let selected = await Self.probeMirrors(mirrors)
+        await cache.entry = selected.map { ($0, Date()) }
+        return selected
+    }
+
+    private static let mirrorCacheTTL: TimeInterval = 600
+
+    private static actor MirrorProbeCache {
+        static let shared = MirrorProbeCache()
+        var entry: (mirror: String?, timestamp: Date)?
+    }
+
+    /// Rewrites a docker.io reference to go through the given mirror host,
+    /// keeping the library/ normalization of the original reference.
+    public static func rewriteReference(_ reference: String, mirror: String) throws -> String {
+        for host in [dockerRegistryHost, legacyDockerRegistryHost] {
+            let prefix = "\(host)/"
+            if reference.hasPrefix(prefix) {
+                return "\(mirror)/" + reference.dropFirst(prefix.count)
             }
         }
-        return normalized
+        return reference
+    }
+
+    private static func probeMirrors(_ mirrors: [String]) async -> String? {
+        await withTaskGroup(of: (Int, String)?.self) { group in
+            for (index, mirror) in mirrors.enumerated() {
+                group.addTask {
+                    (index, await Self.mirrorReachable(mirror) ? mirror : nil)
+                }
+            }
+            // Prefer the mirror listed first among the reachable ones.
+            var best: (index: Int, mirror: String)? = nil
+            for await result in group {
+                guard let result else {
+                    continue
+                }
+                if best == nil || result.0 < best!.index {
+                    best = (result.0, result.1)
+                }
+            }
+            return best?.mirror
+        }
+    }
+
+    private static func mirrorReachable(_ mirror: String) async -> Bool {
+        guard let url = URL(string: "https://\(mirror)/v2/") else {
+            return false
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 3
+        do {
+            // A registry answers an unauthenticated /v2/ with 401/403; any
+            // HTTP response at all means the mirror is reachable.
+            let (_, response) = try await URLSession.shared.data(for: request)
+            return (response as? HTTPURLResponse) != nil
+        } catch {
+            return false
+        }
     }
 
     public static func denormalizeReference(_ ref: String, containerSystemConfig: ContainerSystemConfig) throws -> String {
@@ -288,11 +349,16 @@ extension ClientImage {
         let request = newRequest(.imagePull)
 
         let reference = try self.normalizeReference(reference, containerSystemConfig: containerSystemConfig)
-        guard let host = try Reference.parse(reference).domain else {
-            throw ContainerizationError(.invalidArgument, message: "could not extract host from reference \(reference)")
+        // Docker registry-mirrors 式加速：探测可用镜像站并重定向 docker.io 拉取
+        var processedReference = reference
+        if let mirror = await Self.resolveRegistryMirror(containerSystemConfig: containerSystemConfig) {
+            processedReference = try self.rewriteReference(reference, mirror: mirror)
+        }
+        guard let host = try Reference.parse(processedReference).domain else {
+            throw ContainerizationError(.invalidArgument, message: "could not extract host from reference \(processedReference)")
         }
 
-        request.set(key: .imageReference, value: reference)
+        request.set(key: .imageReference, value: processedReference)
         try request.set(platform: platform)
 
         let insecure = try scheme.schemeFor(host: host, internalDnsDomain: containerSystemConfig.dns.domain) == .http

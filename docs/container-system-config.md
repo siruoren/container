@@ -135,8 +135,8 @@ Default subnets used when creating networks without explicit `--subnet` / `--sub
 
 | Key      | Type     | Default      | Description                                                                                                  |
 |----------|----------|--------------|--------------------------------------------------------------------------------------------------------------|
-| `domain` | `String` | `"docker.io"` | Registry assumed when an image reference omits the registry host (e.g. `alpine` → `docker.io/library/alpine`). |
-| `mirror` | `String` | unset        | Docker `registry-mirrors` style acceleration: pulls from `docker.io` are redirected to this host, keeping the `library/` path (e.g. `mirror = "docker.m.daocloud.io"` pulls `alpine:3.22` from `docker.m.daocloud.io/library/alpine:3.22`). Non-Docker Hub references and the local image store are unaffected. |
+| `domain`  | `String` | `"docker.io"` | Registry assumed when an image reference omits the registry host (e.g. `alpine` → `docker.io/library/alpine`). |
+| `mirrors` | `[String]` | unset      | Docker `registry-mirrors` style acceleration: at pull time each host is probed (`https://<host>/v2/`, 3s timeout) and the first reachable one serves the `docker.io` pull, keeping the `library/` path (e.g. `mirrors = ["docker.1ms.run", "proxy.1panel.live"]`). The selection is cached for 10 minutes; if none are reachable, pulls go direct to Docker Hub. Non-Docker Hub references and the local image store are unaffected. The single-`mirror` key from earlier builds is still accepted. |
 
 ## `[vminit]`
 

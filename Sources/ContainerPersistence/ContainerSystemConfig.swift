@@ -308,18 +308,29 @@ final public class RegistryConfig: Codable, Sendable {
     public static let defaultDomain = "docker.io"
 
     public let domain: String
-    // Docker registry-mirrors 类镜像加速：docker.io 的拉取会被重定向到该域名，
-    // 引用保留 docker.io 的 library/ 规范化结果。nil 或空串表示不启用。
-    public let mirror: String?
+    // Docker registry-mirrors 类镜像加速：docker.io 的拉取会在运行时探测并
+    // 自动选用第一个可连通的域名，引用保留 docker.io 的 library/ 规范化结果。
+    // 空数组表示不启用。兼容读取旧版单个 mirror 键。
+    public let mirrors: [String]
 
-    public init(domain: String = defaultDomain, mirror: String? = nil) {
+    private enum CodingKeys: String, CodingKey {
+        case domain, mirrors, mirror
+    }
+
+    public init(domain: String = defaultDomain, mirrors: [String] = []) {
         self.domain = domain
-        self.mirror = mirror
+        self.mirrors = mirrors
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.domain = try container.decodeIfPresent(String.self, forKey: .domain) ?? Self.defaultDomain
-        self.mirror = try container.decodeIfPresent(String.self, forKey: .mirror)
+        if let configured = try container.decodeIfPresent([String].self, forKey: .mirrors) {
+            self.mirrors = configured
+        } else if let legacy = try container.decodeIfPresent(String.self, forKey: .mirror) {
+            self.mirrors = [legacy]
+        } else {
+            self.mirrors = []
+        }
     }
 }
