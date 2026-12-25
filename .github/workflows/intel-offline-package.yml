@@ -140,9 +140,22 @@ jobs:
             | tar -xz -C "${CRANE_DIR}"
           chmod +x "${CRANE_DIR}/crane"
           "${CRANE_DIR}/crane" version
-          "${CRANE_DIR}/crane" pull --platform linux/amd64 "${VINIT_SOURCE}:${VINIT_TAG}" deps/vminit.tar
-          "${CRANE_DIR}/crane" pull --platform linux/amd64 "${BUILDER_SOURCE}:${BUILDER_TAG}" deps/builder.tar
-          "${CRANE_DIR}/crane" pull --platform linux/amd64 "${ALPINE_REF}" deps/alpine.tar
+
+          # crane pull 默认 --format=tarball 是 docker 旧格式，container 的
+          # image load 只认 OCI layout 归档（必须包含 oci-layout / index.json）。
+          # 因此用 --format=oci 拉成布局目录，补齐 ref.name 注解后打成 tar。
+          pull_and_archive() {
+            local src="$1" out="$2"
+            local dir="${out}.d"
+            rm -rf "${dir}"
+            "${CRANE_DIR}/crane" pull --format=oci --platform linux/amd64 "${src}" "${dir}"
+            python3 -c 'import json,sys; ref,path=sys.argv[1],sys.argv[2]; idx=json.load(open(path)); [m.setdefault("annotations",{}).setdefault("org.opencontainers.image.ref.name",ref) for m in idx.get("manifests",[])]; json.dump(idx,open(path,"w"))' "$src" "${dir}/index.json"
+            tar -cf "${out}" -C "${dir}" $(ls -A "${dir}")
+            rm -rf "${dir}"
+          }
+          pull_and_archive "${VINIT_SOURCE}:${VINIT_TAG}" deps/vminit.tar
+          pull_and_archive "${BUILDER_SOURCE}:${BUILDER_TAG}" deps/builder.tar
+          pull_and_archive "${ALPINE_REF}" deps/alpine.tar
 
       - name: Write offline image references
         run: |

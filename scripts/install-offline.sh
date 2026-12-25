@@ -105,7 +105,8 @@ fi
 echo n | container system start --timeout 120
 
 step "3/6 从离线包安装 amd64 Linux 内核"
-container system kernel set \
+# --force 允许重跑覆盖上次安装留下的内核
+container system kernel set --force \
     --arch amd64 \
     --tar "${DEPS_DIR}/${KERNEL_TARBALL}" \
     --binary "${KERNEL_BINARY_PATH}"
