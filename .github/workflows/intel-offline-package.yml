@@ -278,9 +278,12 @@ jobs:
           cp -R deps/console "${PKGROOT}/deps/console"
           cp scripts/install-offline.sh "${PKGROOT}/"
           (cd "${PKGROOT}" && ./install-offline.sh)
-          # 按 gui/usb/build.sh 构建 USB/HID 增强内核与两端助手
+          # 按 gui/usb/build.sh 构建 USB/HID 增强内核与两端助手。
+          # runner 核数与内存有限：降低 CPU 并行度并加大构建机内存，
+          # 避免 gcc 在高内存压力下出现内部错误（ICE segfault）。
           export CONTAINER_USB_ROOT="$PWD/deps/usb"
-          export USB_BUILD_CPUS=3
+          export USB_BUILD_CPUS=2
+          export USB_BUILD_MEMORY=10G
           npm --prefix gui run build:usb
           ls -la deps/usb deps/usb/bin
           tar -czf deps/usb-runtime.tar.gz -C deps/usb host bzImage kernel.config bin/usb-guest

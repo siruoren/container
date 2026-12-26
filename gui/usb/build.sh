@@ -68,7 +68,7 @@ if [ ! -s "$output/bzImage" ] || ! cmp -s "$output/kernel.config" "$here/lock/li
   ln "$output/$source" "$work/$source"
   cp "$here/lock/linux-amd64.config" "$work/locked.config"
 fi
-"$cli" run --rm --progress none --platform linux/amd64 -c "${USB_BUILD_CPUS:-6}" -m 8G \
+"$cli" run --rm --progress none --platform linux/amd64 -c "${USB_BUILD_CPUS:-6}" -m "${USB_BUILD_MEMORY:-8G}" \
   --volume "$work:/out" --env "VERIFY_ONLY=${VERIFY_ONLY:-0}" "$image" sh -ec '
   apk --no-network --no-cache --repositories-file /dev/null add /out/packages/*.apk >/tmp/apk.log
   gcc --version | head -1
