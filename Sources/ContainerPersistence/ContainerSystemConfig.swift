@@ -332,7 +332,7 @@ final public class RegistryConfig: Codable, Sendable {
         self.domain = try container.decodeIfPresent(String.self, forKey: .domain) ?? Self.defaultDomain
         if let configured = try container.decodeIfPresent([String].self, forKey: .mirrors) {
             self.mirrors = configured
-        } else if let legacy = try container.decodeIfPresent(String.self, forKey: LegacyKeys.mirror) {
+        } else if let legacy = try? decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent(String.self, forKey: .mirror) {
             self.mirrors = [legacy]
         } else {
             self.mirrors = []
