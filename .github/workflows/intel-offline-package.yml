@@ -27,12 +27,12 @@ on:
   push:
     branches:
       - intel-macos-support
-    # paths:
-    #   - ".github/workflows/intel-offline-package.yml"
-    #   - "scripts/install-offline.sh"
-    #   - "Package.swift"
-    #   - "Package.resolved"
-    #   - "Sources/ContainerPersistence/ContainerSystemConfig.swift"
+    paths:
+      - ".github/workflows/intel-offline-package.yml"
+      - "scripts/install-offline.sh"
+      - "Package.swift"
+      - "Package.resolved"
+      - "Sources/ContainerPersistence/ContainerSystemConfig.swift"
 
 env:
   CONTAINERIZATION_VERSION: "0.60.1"
