@@ -34,6 +34,7 @@ fail() {
 
 MIRROR="${CONTAINER_REGISTRY_MIRROR:-}"
 WITH_USB=0
+SESSION_VALUE="${CONTAINER_CONSOLE_SESSION:-}"
 while [ $# -gt 0 ]; do
     case "$1" in
         --mirror)
@@ -45,8 +46,13 @@ while [ $# -gt 0 ]; do
             WITH_USB=1
             shift
             ;;
+        --session)
+            [ $# -ge 2 ] || fail "--session 需要参数（任意字符串，留空则自动生成）"
+            SESSION_VALUE="$2"
+            shift 2
+            ;;
         *)
-            fail "未知参数：$1（支持 --mirror <域名，逗号分隔> 与 --with-usb）"
+            fail "未知参数：$1（支持 --mirror <域名，逗号分隔>、--with-usb、--session <值>）"
             ;;
     esac
 done
@@ -122,6 +128,33 @@ if [ "${#MIRRORS[@]}" -gt 0 ]; then
     echo "已选择的镜像加速（拉取时自动探测可用性）：${MIRRORS[*]}"
 else
     echo "未配置镜像加速，直连 Docker Hub。"
+fi
+
+# 固定控制台访问令牌（session）：留空则每次启动自动随机生成。
+# 任意输入统一归一化为 64 位十六进制（非十六进制输入取其 SHA-256），
+# 使浏览器地址在重启后保持不变。
+CONSOLE_TOKEN_FILE="${HOME}/.local/share/container-intel/console/console.token"
+if [ -z "${SESSION_VALUE}" ] && [ -t 0 ]; then
+    printf '设置固定控制台访问令牌（固定后重启地址不变，留空则每次自动生成）: '
+    read -r SESSION_VALUE || SESSION_VALUE=""
+fi
+if [ -n "${SESSION_VALUE}" ]; then
+    if [ "${#SESSION_VALUE}" -eq 64 ] && printf '%s' "${SESSION_VALUE}" | grep -Eq '^[0-9a-f]{64}$'; then
+        SESSION_TOKEN="${SESSION_VALUE}"
+    else
+        # 非 64 位十六进制输入：取 SHA-256 归一化为合法令牌
+        SESSION_TOKEN="$(printf '%s' "${SESSION_VALUE}" | shasum -a 256 | awk '{print $1}')"
+    fi
+    mkdir -p "$(dirname "${CONSOLE_TOKEN_FILE}")"
+    printf '%s\n' "${SESSION_TOKEN}" > "${CONSOLE_TOKEN_FILE}"
+    chmod 600 "${CONSOLE_TOKEN_FILE}"
+    echo "已固定控制台访问令牌：${SESSION_TOKEN}"
+else
+    if [ -f "${CONSOLE_TOKEN_FILE}" ]; then
+        echo "检测到已有的固定令牌，保留不变（恢复随机地址请删除 ${CONSOLE_TOKEN_FILE}）。"
+    else
+        echo "未设置固定令牌，控制台每次启动自动生成新地址。"
+    fi
 fi
 
 # 交互确认 USB 组件（实验功能）；--with-usb 可跳过询问
