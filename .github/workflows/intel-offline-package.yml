@@ -244,10 +244,21 @@ jobs:
 
       - name: Build release binaries and installer package
         run: |
-          make container \
-            BUILD_CONFIGURATION=release \
-            CLUSTER_SHIM_BINARY=cluster-shim/bin/cluster-shim \
-            RELEASE_VERSION="${RELEASE_VERSION}"
+          # runner 上 swift 高并发编译偶发资源压力崩溃（编译器信号崩溃、
+          # 对象文件 rename 失败）：用 --jobs 2 限制并行度，失败自动重试
+          #（SwiftPM 增量构建，重试从断点续编）。
+          BUILD_OK=0
+          for attempt in 1 2 3; do
+            if SWIFT_CONFIGURATION_EXTRA="--jobs 2" make container \
+              BUILD_CONFIGURATION=release \
+              CLUSTER_SHIM_BINARY=cluster-shim/bin/cluster-shim \
+              RELEASE_VERSION="${RELEASE_VERSION}"; then
+              BUILD_OK=1
+              break
+            fi
+            echo "::warning::swift build 第 ${attempt} 次尝试失败，自动重试"
+          done
+          [ "${BUILD_OK}" = 1 ] || { echo "::error::swift build 连续 3 次失败"; exit 1; }
           ls -la "bin/release/container-installer-unsigned.pkg"
 
       - name: Verify no Homebrew dylib dependencies
