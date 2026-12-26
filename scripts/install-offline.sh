@@ -277,10 +277,55 @@ if [ -f "${DEPS_DIR}/console/node-darwin-x64.tar.gz" ] && [ -f "${DEPS_DIR}/cons
     "${CONSOLE_ROOT}/node/bin/node" --version
     sudo tee /usr/local/bin/container-console >/dev/null <<'LAUNCHER'
 #!/bin/sh
-# 启动 container Web 控制台（仅监听 127.0.0.1，地址中包含访问令牌，请勿转发）
+# 启动/停止 container Web 控制台（仅监听 127.0.0.1，地址中包含访问令牌，请勿转发）
+# 用法：container-console            前台启动并自动打开浏览器
+#       container-console up         后台启动并自动打开浏览器
+#       container-console down       停止后台控制台
 CONSOLE_ROOT="${HOME}/.local/share/container-intel/console"
+SERVER="${CONSOLE_ROOT}/app/gui/server.mjs"
+PID_FILE="${CONSOLE_ROOT}/console.pid"
+LOG_FILE="${HOME}/Library/Logs/container-console.log"
+
+export CONTAINER_CONSOLE_LAUNCH=1
 export PATH="${CONSOLE_ROOT}/node/bin:/usr/local/bin:${PATH}"
-exec node "${CONSOLE_ROOT}/app/gui/server.mjs" "$@"
+
+case "$1" in
+  up)
+    if [ -f "${PID_FILE}" ] && kill -0 "$(cat "${PID_FILE}")" 2>/dev/null; then
+      echo "控制台已在后台运行（PID $(cat "${PID_FILE}")）"
+      exit 0
+    fi
+    nohup node "${SERVER}" >>"${LOG_FILE}" 2>&1 &
+    echo $! >"${PID_FILE}"
+    sleep 1
+    if kill -0 "$(cat "${PID_FILE}")" 2>/dev/null; then
+      echo "控制台已后台启动（PID $(cat "${PID_FILE}")），日志：${LOG_FILE}"
+    else
+      rm -f "${PID_FILE}"
+      echo "控制台启动失败，请查看 ${LOG_FILE}"
+      exit 1
+    fi
+    ;;
+  down)
+    if [ -f "${PID_FILE}" ]; then
+      PID="$(cat "${PID_FILE}")"
+      if kill -0 "${PID}" 2>/dev/null; then
+        kill "${PID}"
+        echo "控制台已停止（PID ${PID}）"
+      else
+        echo "控制台未在运行，清理残留 PID 文件"
+      fi
+      rm -f "${PID_FILE}"
+    elif pkill -f "node ${SERVER}" 2>/dev/null; then
+      echo "已停止控制台进程"
+    else
+      echo "控制台未在运行"
+    fi
+    ;;
+  *)
+    exec node "${SERVER}" "$@"
+    ;;
+esac
 LAUNCHER
     sudo chmod 755 /usr/local/bin/container-console
     echo "控制台已安装：运行 container-console 后，用浏览器打开终端输出的完整地址。"

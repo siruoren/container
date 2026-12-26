@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import {
   Boxes, CircleAlert, CircleCheck, CircleDashed, Cpu, Globe, Layers, Package,
-  Plug, PanelsTopLeft, Plus, Power, Trash2, X,
+  Plug, PanelsTopLeft, Plus, Power,
 } from '@lucide/vue'
-import { fetchAutostart, fetchSoftware, saveRegistryMirrors, setAutostart, uninstallApp,
+import { fetchAutostart, fetchSoftware, saveRegistryMirrors, setAutostart,
   type AutostartStatus, type SoftwareItem } from './api'
 import Modal from './Modal.vue'
 
@@ -15,13 +15,6 @@ const mirrors = ref<string[]>([])
 const loaded = ref(false)
 const autostart = ref<AutostartStatus | null>(null)
 const toggling = ref(false)
-
-const confirming = ref(false)
-const removeConfig = ref(true)
-const removeData = ref(true)
-const uninstalling = ref(false)
-const uninstallSteps = ref<string[]>([])
-const uninstallDone = ref(false)
 
 const icons: Record<string, typeof Package> = {
   container: Package,
@@ -53,8 +46,6 @@ const draft = ref('')
 const saving = ref(false)
 const failure = ref('')
 
-const mirrorItem = computed(() => items.value.find(item => item.id === 'mirror'))
-
 async function load() {
   try {
     const data = await fetchSoftware()
@@ -79,23 +70,6 @@ async function toggleAutostart() {
     autostart.value = await setAutostart(!autostart.value.enabled)
   } finally {
     toggling.value = false
-  }
-}
-
-async function runUninstall() {
-  if (uninstalling.value) return
-  uninstalling.value = true
-  uninstallSteps.value = []
-  try {
-    const result = await uninstallApp({ removeConfig: removeConfig.value, removeData: removeData.value })
-    uninstallSteps.value = result.steps
-    uninstallDone.value = true
-    if (result.ok) await load()
-  } catch (error) {
-    uninstallSteps.value = [error instanceof Error ? error.message : String(error)]
-    uninstallDone.value = true
-  } finally {
-    uninstalling.value = false
   }
 }
 
@@ -188,7 +162,7 @@ onMounted(load)
       </article>
     </div>
 
-    <Modal :title="'镜像加速配置'" :busy="saving" @close="editing = false">
+    <Modal v-if="editing" title="镜像加速配置" :busy="saving" @close="editing = false">
       <div class="stack">
         <p class="mirror-hint">拉取 Docker Hub 镜像时自动探测下列地址并使用第一个可连通的；全部不可达时直连 Docker Hub。每行一个域名。</p>
         <textarea v-model="draft" class="mirror-editor" rows="6" spellcheck="false" aria-label="镜像加速地址列表" />
@@ -206,48 +180,6 @@ onMounted(load)
           <button class="btn" type="button" :disabled="saving" @click="editing = false">取消</button>
           <button class="btn primary" type="button" :disabled="saving" @click="save">{{ saving ? '正在保存…' : '保存' }}</button>
         </div>
-      </div>
-    </Modal>
-    <div class="uninstall-zone">
-      <button class="btn danger" type="button" @click="confirming = true; uninstallDone = false; uninstallSteps = []">
-        <Trash2 :size="15" />一键卸载
-      </button>
-      <span class="uninstall-hint">移除程序、开机自启动，并可选清理配置与镜像缓存</span>
-    </div>
-
-    <Modal title="一键卸载 container" :busy="uninstalling" @close="!uninstalling && (confirming = false)">
-      <div class="stack">
-        <template v-if="!uninstallDone">
-          <p class="uninstall-hint">将执行以下操作：</p>
-          <ul class="uninstall-list">
-            <li>停止 container 服务并移除开机自启动</li>
-            <li>弹出管理员密码授权，移除 /usr/local 中的程序文件与插件</li>
-            <li>移除 Web 控制台与 Docker 工具链（含内置 Node 运行时）</li>
-          </ul>
-          <label class="uninstall-option">
-            <input v-model="removeConfig" type="checkbox" :disabled="uninstalling" />
-            删除配置文件（~/.config/container，含镜像加速设置）
-          </label>
-          <label class="uninstall-option">
-            <input v-model="removeData" type="checkbox" :disabled="uninstalling" />
-            删除容器、镜像与内核缓存（不可恢复）
-          </label>
-          <p class="uninstall-hint">卸载过程中请勿关闭本页面；macOS 会弹出管理员密码输入框。</p>
-          <div class="mirror-buttons">
-            <button class="btn" type="button" :disabled="uninstalling" @click="confirming = false">取消</button>
-            <button class="btn danger" type="button" :disabled="uninstalling" @click="runUninstall">
-              {{ uninstalling ? '正在卸载…' : '确认卸载' }}
-            </button>
-          </div>
-        </template>
-        <template v-else>
-          <ul class="uninstall-list">
-            <li v-for="step in uninstallSteps" :key="step">{{ step }}</li>
-          </ul>
-          <div class="mirror-buttons">
-            <button class="btn primary" type="button" @click="confirming = false">完成</button>
-          </div>
-        </template>
       </div>
     </Modal>
   </section>
@@ -397,45 +329,5 @@ onMounted(load)
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-}
-
-.uninstall-zone {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border, #e5e7eb);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.uninstall-hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--muted, #6b7280);
-}
-
-.uninstall-list {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 13px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.uninstall-option {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-
-.btn.danger {
-  color: #dc2626;
-  border-color: #dc2626;
-}
-
-.btn.danger:hover {
-  background: rgba(220, 38, 38, 0.08);
 }
 </style>

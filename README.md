@@ -24,8 +24,26 @@
 | 网络与本地 DNS | 管理自定义网络和域名，通过 `web.test`、`dev.machine` 等名称访问服务 |
 | 资源监控 | 查看 CPU 和内存趋势、磁盘占用、网络流量、块设备读写及进程数 |
 | Kubernetes 与开发工具 | 管理本地集群和构建器，按命名空间查看 Pod、日志和 Service，检查运行时状态 |
+| 软件面板 | 图标卡片查看已装组件（CLI、内核、Docker 工具链、插件等）状态，配置镜像加速和开机自启动 |
+| Registry 镜像加速 | 为 Docker Hub 配置多个镜像站，拉取时自动探测并选用第一个可连通地址，全部不可达时直连 |
+| 开机自启动 | 控制台一键开关，登录时自动启动 container 服务（用户级 LaunchAgent） |
+| 离线安装包 | GitHub Actions 全自动构建并发布 500MB 分卷，下载合并解压后一键安装，目标机无需网络和 Homebrew |
 
 ## 快速开始
+
+### 0. 使用离线安装包（推荐，免编译）
+
+GitHub Actions 在 `macos-15-intel` 上构建全部产物并发布到 [Releases](https://github.com/siruoren/container/releases) 的预发布版本，附件为 500MB 分卷（`.zip` + `.z01/.z02…`），支持分别下载：
+
+```bash
+# 全部分卷下载到同一目录后合并解压
+zip -s 0 container-intel-offline-<版本>.zip --out full.zip
+unzip full.zip
+cd container-intel-offline-<版本>
+./install-offline.sh --mirror docker.1ms.run,proxy.1panel.live   # 可选：配置镜像加速
+```
+
+安装脚本将以下内容全部离线安装（共 8 步，可重复运行续装）：`container` 运行时与插件（`container ps` 等）、amd64 Linux 内核、vminit / builder / alpine 离线镜像、官方 Docker CLI / Compose / Buildx、内置 Node 24 的 Web 控制台及 `container-console` 启动器。卸载请运行 `/usr/local/bin/uninstall-container.sh`。
 
 ### 1. 在 Intel Mac 上构建运行时
 
@@ -47,7 +65,9 @@ container run --rm --platform linux/amd64 alpine:3.22 uname -m
 
 ### 2. 启动本机控制台
 
-推荐使用 Node.js 24。首次使用时安装依赖并构建前端。
+离线包安装后直接运行 `container-console` 启动并自动打开浏览器；`container-console up` 后台启动（同样自动打开浏览器，日志在 `~/Library/Logs/container-console.log`），`container-console down` 停止后台服务。
+
+从源码构建时推荐使用 Node.js 24。首次使用时安装依赖并构建前端。
 
 ```bash
 npm --prefix gui ci
@@ -144,7 +164,18 @@ container image inspect localhost/demo:dev
 
 创建时选择的软件源会在初始化时应用。已有预设虚拟机可在「设置 → 软件管理」切换源、恢复默认或补装 `sudo`，无需重建机器。切换前会验证候选源的软件索引，保留发行版签名校验，遇到手动修改的源配置时不会直接覆盖。
 
-这些设置用于 Linux 内部的 `apt` 或 `apk`。Docker Hub 和其他 OCI 镜像仓库的下载地址保持不变。
+这些设置用于 Linux 内部的 `apt` 或 `apk`。Docker Hub 的下载加速见下节「Registry 镜像加速」。
+
+### Registry 镜像加速
+
+在控制台「软件 → 镜像加速 → 配置镜像加速」中可图形化管理镜像站列表（支持快捷添加常用站点），也可编辑 `~/.config/container/config.toml`：
+
+```toml
+[registry]
+mirrors = ["docker.1ms.run", "proxy.1panel.live", "docker.1panel.live"]
+```
+
+拉取 Docker Hub 镜像时会并发探测全部配置地址（结果缓存 10 分钟），自动选用列表中最靠前的可连通站点；全部不可达时直连 Docker Hub。其他仓库（ghcr.io 等）和本地镜像不受影响。安装离线包时可用 `--mirror` 或环境变量 `CONTAINER_REGISTRY_MIRROR` 直接写入该配置。
 
 ## 网络与本地域名
 
@@ -186,6 +217,7 @@ container image inspect localhost/demo:dev
 - **虚拟机监控**分别显示来宾根文件系统容量和 Mac 上的磁盘镜像实际占用。默认每 5 秒采样，支持暂停、手动刷新和查看最近 30 次采样明细。
 - **Kubernetes 工作区**可查看本地集群和节点，创建或删除集群、写入 kubeconfig，按命名空间查看 Pod、日志及 Service。查询需要安装 `kubectl`，共享镜像库模式还需构建 [cluster-shim](./BUILDING.md#building-cluster-shim)。
 - **「构建」页**可以管理 BuildKit 构建器并从 Dockerfile 构建镜像。**「运行时命令」页**可以查看版本和系统属性。
+- **「软件」页**以图标卡片展示已装组件（container CLI、内核、Docker 工具链、插件、镜像加速、cluster-shim）的安装状态，点击直达对应页面；支持配置镜像加速列表和一键开关登录自启动。
 
 ## 兼容范围
 

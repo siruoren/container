@@ -679,5 +679,14 @@ async function handleRequest(request, response) {
 const server = http.createServer(handleRequest)
 attachTerminal(server, host, origin)
 server.listen(port, '127.0.0.1', () => {
-  console.log(`在浏览器打开 ${sessionURL(origin)}`)
+  const url = sessionURL(origin)
+  console.log(`在浏览器打开 ${url}`)
+  // 由 container-console 启动时自动调起默认浏览器
+  if (process.env.CONTAINER_CONSOLE_LAUNCH === '1' && process.platform === 'darwin') {
+    import('node:child_process').then(({ spawn }) => {
+      const child = spawn('/usr/bin/open', [url], { stdio: 'ignore', detached: true })
+      child.on('error', error => console.error(`无法打开浏览器：${error.message}`))
+      child.unref()
+    })
+  }
 })
