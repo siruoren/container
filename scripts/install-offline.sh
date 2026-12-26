@@ -266,7 +266,7 @@ load_if_missing "vminit.tar" "${VINIT_IMAGE}"
 load_if_missing "builder.tar" "${BUILDER_IMAGE}"
 load_if_missing "alpine.tar" "alpine:3.22" "docker.io/library/alpine:3.22"
 
-step "5/9 安装 Docker 工具链（docker CLI / compose / buildx）"
+step "5/9 安装 Docker 工具链与插件（docker CLI / compose / buildx / ps）"
 # 与 tools/docker/install-client.sh 同款布局：官方客户端装在用户目录的
 # 独立 DOCKER_CONFIG 树里，不污染用户已有的 Docker 配置。
 DOCKER_CLIENT="${HOME}/.local/share/container-intel/docker/client"
@@ -286,6 +286,15 @@ esac
 WRAPPER
 cp "${DOCKER_CLIENT}/bin/docker" "${DOCKER_CLIENT}/bin/docker-compose"
 chmod 700 "${DOCKER_CLIENT}/bin/docker" "${DOCKER_CLIENT}/bin/docker-compose"
+# 预创建 container-intel docker context（endpoint 与 tools/docker/engine.mjs
+# 一致），未启动控制台时 docker/compose/buildx 也能直接使用；引擎启动时会
+# 按 host 校验并保持一致。
+if ! "${DOCKER_CLIENT}/bin/docker" context inspect container-intel >/dev/null 2>&1; then
+    "${DOCKER_CLIENT}/bin/docker" context create container-intel \
+        --description "Apple container on macOS" \
+        --docker "host=unix://${HOME}/.local/share/container-intel/docker/native.sock" \
+        && echo "已创建 docker context: container-intel"
+fi
 "${DOCKER_CLIENT}/bin/docker" --version
 "${DOCKER_CLIENT}/bin/docker" compose version
 "${DOCKER_CLIENT}/bin/docker" buildx version

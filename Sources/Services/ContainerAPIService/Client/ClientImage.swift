@@ -343,37 +343,55 @@ extension ClientImage {
             throw ContainerizationError(.invalidArgument, message: "maximum number of concurrent downloads must be greater than 0, got \(maxConcurrentDownloads)")
         }
 
-        let client = newXPCClient()
-        let request = newRequest(.imagePull)
-
         let reference = try self.normalizeReference(reference, containerSystemConfig: containerSystemConfig)
-        // Docker registry-mirrors 式加速：探测可用镜像站并重定向 docker.io 拉取
-        var processedReference = reference
-        if let mirror = await Self.resolveRegistryMirror(containerSystemConfig: containerSystemConfig) {
-            processedReference = try self.rewriteReference(reference, mirror: mirror)
+        // Docker registry-mirrors 式加速：docker.io 拉取按配置的镜像站顺序尝试，
+        // 站点不可用（限流、断连等）时自动切换下一个，最后直连 Docker Hub。
+        var candidates: [String] = [reference]
+        do {
+            let parsed = try Reference.parse(reference)
+            if parsed.domain == dockerRegistryHost || parsed.domain == legacyDockerRegistryHost {
+                let configured = containerSystemConfig.registry.mirrors
+                if !configured.isEmpty {
+                    var ordered = configured
+                    if let first = await Self.resolveRegistryMirror(containerSystemConfig: containerSystemConfig) {
+                        ordered.removeAll { $0 == first }
+                        ordered.insert(first, at: 0)
+                    }
+                    candidates = ordered.compactMap { try? self.rewriteReference(reference, mirror: $0) } + [reference]
+                }
+            }
+        } catch {}
+
+        var lastError: Error?
+        for candidate in candidates {
+            let client = newXPCClient()
+            let request = newRequest(.imagePull)
+            request.set(key: .imageReference, value: candidate)
+            do {
+                let host = try Reference.parse(candidate).domain ?? ""
+                let insecure = try scheme.schemeFor(host: host, internalDnsDomain: containerSystemConfig.dns.domain) == .http
+                request.set(key: .insecureFlag, value: insecure)
+                request.set(key: .maxConcurrentDownloads, value: Int64(maxConcurrentDownloads))
+                try request.set(platform: platform)
+
+                var progressUpdateClient: ProgressUpdateClient?
+                if let progressUpdate {
+                    progressUpdateClient = await ProgressUpdateClient(for: progressUpdate, request: request)
+                }
+
+                let response = try await client.send(request)
+                let description = try response.imageDescription()
+                let image = ClientImage(description: description)
+
+                await progressUpdateClient?.finish()
+                return image
+            } catch {
+                lastError = error
+                // 当前镜像站失败：清空探测缓存，下一次拉取重新探测排序
+                await MirrorProbeCache.shared.set(nil)
+            }
         }
-        guard let host = try Reference.parse(processedReference).domain else {
-            throw ContainerizationError(.invalidArgument, message: "could not extract host from reference \(processedReference)")
-        }
-
-        request.set(key: .imageReference, value: processedReference)
-        try request.set(platform: platform)
-
-        let insecure = try scheme.schemeFor(host: host, internalDnsDomain: containerSystemConfig.dns.domain) == .http
-        request.set(key: .insecureFlag, value: insecure)
-        request.set(key: .maxConcurrentDownloads, value: Int64(maxConcurrentDownloads))
-
-        var progressUpdateClient: ProgressUpdateClient?
-        if let progressUpdate {
-            progressUpdateClient = await ProgressUpdateClient(for: progressUpdate, request: request)
-        }
-
-        let response = try await client.send(request)
-        let description = try response.imageDescription()
-        let image = ClientImage(description: description)
-
-        await progressUpdateClient?.finish()
-        return image
+        throw lastError ?? ContainerizationError(.internalError, message: "image pull failed for \(reference)")
     }
 
     /// Returns the runnable platforms of an image without pulling layers.
