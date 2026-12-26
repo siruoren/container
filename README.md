@@ -41,6 +41,7 @@ zip -s 0 container-intel-offline-<版本>.zip --out full.zip
 unzip full.zip
 cd container-intel-offline-<版本>
 ./install-offline.sh --mirror docker.1ms.run,proxy.1panel.live   # 可选：配置镜像加速
+./install-offline.sh --with-usb                                  # 可选：安装 USB/HID 增强内核与助手（实验功能）
 ```
 
 安装脚本将以下内容全部离线安装（共 8 步，可重复运行续装）：`container` 运行时与插件（`container ps` 等）、amd64 Linux 内核、vminit / builder / alpine 离线镜像、官方 Docker CLI / Compose / Buildx、内置 Node 24 的 Web 控制台及 `container-console` 启动器。卸载请运行 `/usr/local/bin/uninstall-container.sh`。

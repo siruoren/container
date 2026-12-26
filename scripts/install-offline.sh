@@ -33,6 +33,7 @@ fail() {
 }
 
 MIRROR="${CONTAINER_REGISTRY_MIRROR:-}"
+WITH_USB=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --mirror)
@@ -40,8 +41,12 @@ while [ $# -gt 0 ]; do
             MIRROR="$2"
             shift 2
             ;;
+        --with-usb)
+            WITH_USB=1
+            shift
+            ;;
         *)
-            fail "未知参数：$1（仅支持 --mirror <镜像加速域名，多个用逗号分隔>）"
+            fail "未知参数：$1（支持 --mirror <域名，逗号分隔> 与 --with-usb）"
             ;;
     esac
 done
@@ -119,6 +124,15 @@ else
     echo "未配置镜像加速，直连 Docker Hub。"
 fi
 
+# 交互确认 USB 组件（实验功能）；--with-usb 可跳过询问
+if [ "${WITH_USB}" != 1 ] && [ -t 0 ] && [ -f "${DEPS_DIR}/usb-runtime.tar.gz" ]; then
+    printf '是否安装 USB/HID 增强内核与助手（实验功能，约 20MB）？[y/N]: '
+    read -r usb_choice || usb_choice=n
+    case "${usb_choice}" in
+        y|Y|yes|YES) WITH_USB=1 ;;
+    esac
+fi
+
 step() {
     echo ""
     echo "==> $*"
@@ -150,7 +164,7 @@ BUILDER_TAG="${BUILDER_TAG:-0.13.3-multiarch.1}"
 echo "vminit  → ${VINIT_REF}:${VINIT_TAG}"
 echo "builder → ${BUILDER_REF}:${BUILDER_TAG}"
 
-step "1/7 安装 container（安装到 /usr/local，需要管理员密码）"
+step "1/9 安装 container（安装到 /usr/local，需要管理员密码）"
 sudo installer -pkg "${PKG_FILE}" -target /
 # 解压得到的文件可能带有隔离标记，移除后避免 Gatekeeper 限制
 xattr -dr com.apple.quarantine /usr/local/bin/container /usr/local/libexec/container 2>/dev/null || true
@@ -165,7 +179,7 @@ mkdir -p "$(dirname "${CONFIG_FILE}")"
 VINIT_IMAGE="${VINIT_REF}:${VINIT_TAG}"
 BUILDER_IMAGE="${BUILDER_REF}:${BUILDER_TAG}"
 
-step "2/7 写入占位镜像配置并启动 container 服务"
+step "2/9 写入占位镜像配置并启动 container 服务"
 if [ -f "${CONFIG_FILE}" ] && grep -Eq '^\s*\[(vminit|build)\]' "${CONFIG_FILE}"; then
     if grep -Eq "image\s*=\s*\"(${VINIT_GUARD}|${BUILDER_GUARD})\"" "${CONFIG_FILE}"; then
         echo "检测到上次未完成的安装（占位配置仍在），继续执行。"
@@ -191,14 +205,14 @@ fi
 # 首次启动无内核，用 "n" 应答联网下载提示；随后内核从本地离线包安装。
 echo n | container system start --timeout 120
 
-step "3/7 从离线包安装 amd64 Linux 内核"
+step "3/9 从离线包安装 amd64 Linux 内核"
 # --force 允许重跑覆盖上次安装留下的内核
 container system kernel set --force \
     --arch amd64 \
     --tar "${DEPS_DIR}/${KERNEL_TARBALL}" \
     --binary "${KERNEL_BINARY_PATH}"
 
-step "4/7 导入离线镜像（vminit / builder / alpine）"
+step "4/9 导入离线镜像（vminit / builder / alpine）"
 load_if_missing() {
     local archive="$1"
     shift
@@ -214,7 +228,7 @@ load_if_missing "vminit.tar" "${VINIT_IMAGE}"
 load_if_missing "builder.tar" "${BUILDER_IMAGE}"
 load_if_missing "alpine.tar" "alpine:3.22" "docker.io/library/alpine:3.22"
 
-step "5/8 安装 Docker 工具链（docker CLI / compose / buildx）"
+step "5/9 安装 Docker 工具链（docker CLI / compose / buildx）"
 # 与 tools/docker/install-client.sh 同款布局：官方客户端装在用户目录的
 # 独立 DOCKER_CONFIG 树里，不污染用户已有的 Docker 配置。
 DOCKER_CLIENT="${HOME}/.local/share/container-intel/docker/client"
@@ -267,7 +281,7 @@ rm -f "${PS_SHIM}"
 echo "注意：docker/compose/buildx 需要 Docker API 引擎，由本机控制台提供，"
 echo "运行 container-console 启动控制台后即可使用 docker --context container-intel、container compose 等命令。"
 
-step "6/8 安装 Web 控制台（内置 Node 运行时，资源监控等页面离线可用）"
+step "6/9 安装 Web 控制台（内置 Node 运行时，资源监控等页面离线可用）"
 CONSOLE_ROOT="${HOME}/.local/share/container-intel/console"
 if [ -f "${DEPS_DIR}/console/node-darwin-x64.tar.gz" ] && [ -f "${DEPS_DIR}/console/app.tar.gz" ]; then
     rm -rf "${CONSOLE_ROOT}/node" "${CONSOLE_ROOT}/app"
@@ -333,7 +347,22 @@ else
     echo "⚠️  本包未包含控制台（deps/console 缺失），跳过。"
 fi
 
-step "7/8 把配置指向已导入的镜像并重启服务"
+step "7/9 安装 USB/HID 增强内核与助手（可选，实验功能）"
+if [ "${WITH_USB}" = 1 ] && [ -f "${DEPS_DIR}/usb-runtime.tar.gz" ]; then
+    USB_ROOT="${HOME}/.local/share/container-intel/usb"
+    mkdir -p "${USB_ROOT}"
+    rm -rf "${USB_ROOT}/host" "${USB_ROOT}/bin" "${USB_ROOT}/bzImage" "${USB_ROOT}/kernel.config"
+    tar -xzf "${DEPS_DIR}/usb-runtime.tar.gz" -C "${USB_ROOT}"
+    chmod 755 "${USB_ROOT}/host" "${USB_ROOT}/bin/usb-guest"
+    chmod 600 "${USB_ROOT}/kernel.config"
+    echo "USB 运行时已安装到 ${USB_ROOT}（增强内核 6.18.56-container-usb-hid）。"
+elif [ "${WITH_USB}" = 1 ]; then
+    echo "⚠️  本包未包含 USB 组件（deps/usb-runtime.tar.gz 缺失），跳过。"
+else
+    echo "跳过 USB 组件（安装时可加 --with-usb 启用）。"
+fi
+
+step "8/9 把配置指向已导入的镜像并重启服务"
 if [ -f "${CONFIG_FILE}" ] && grep -Eq "image\s*=\s*\"(${VINIT_GUARD}|${BUILDER_GUARD})\"" "${CONFIG_FILE}"; then
     sed -i '' \
         -e "s|image = \"${VINIT_GUARD}\"|image = \"${VINIT_IMAGE}\"|" \
@@ -365,7 +394,7 @@ fi
 container system stop || true
 container system start --timeout 120
 
-step "8/8 离线验证"
+step "9/9 离线验证"
 RUN_OUTPUT="$(container run --rm --platform linux/amd64 alpine:3.22 uname -m)"
 echo "alpine:3.22 uname -m → ${RUN_OUTPUT}"
 [ "${RUN_OUTPUT}" = "x86_64" ] || fail "验证失败：容器架构不是 x86_64"

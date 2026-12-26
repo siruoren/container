@@ -265,12 +265,42 @@ jobs:
           [ "$BAD" = "0" ] || exit 1
           echo "OK: all binaries are free of Homebrew dylib dependencies"
 
+      - name: Build USB kernel and helpers
+        run: |
+          # 在 runner 上安装刚构建的运行时并启动服务，再按 gui/usb/build.sh
+          # 构建 USB/HID 增强内核与两端助手（alpine 来自离线 OCI 归档）。
+          sudo installer -pkg "bin/release/container-installer-unsigned.pkg" -target /
+          xattr -dr com.apple.quarantine /usr/local/bin/container /usr/local/libexec/container 2>/dev/null || true
+          export PATH="/usr/local/bin:${PATH}"
+          # 占位配置绕开系统镜像导入保护，与离线安装脚本同款做法
+          mkdir -p ~/.config/container
+          {
+            echo ""
+            echo '[vminit]'
+            echo 'image = "offline-guard-vminit:0.0.0-guard"'
+            echo ""
+            echo '[build]'
+            echo 'image = "offline-guard-builder:0.0.0-guard"'
+          } >> ~/.config/container/config.toml
+          echo n | container system start --timeout 120
+          container system kernel set --force --arch amd64 \
+            --tar "deps/kata-static-${KERNEL_VERSION}-amd64.tar.zst" \
+            --binary "opt/kata/share/kata-containers/vmlinuz-6.18.56-208-debug"
+          container image load -i deps/alpine.tar
+          # runner vCPU 少，限制构建容器 CPU 配额；内核源码与 apk 包走 CDN 下载
+          export CONTAINER_USB_ROOT="$PWD/deps/usb"
+          export USB_BUILD_CPUS=3
+          npm --prefix gui run build:usb
+          ls -la deps/usb deps/usb/bin
+          tar -czf deps/usb-runtime.tar.gz -C deps/usb host bzImage kernel.config bin/usb-guest
+          shasum -a 256 deps/usb-runtime.tar.gz
+
       - name: Assemble offline package
         run: |
           PKG_DIR="container-intel-offline-${RELEASE_VERSION}"
           mkdir -p "${PKG_DIR}/deps" outputs
           cp "bin/release/container-installer-unsigned.pkg" "${PKG_DIR}/"
-          cp deps/kata-static-${KERNEL_VERSION}-amd64.tar.zst deps/vminit.tar deps/builder.tar deps/alpine.tar deps/offline-images.txt "${PKG_DIR}/deps/"
+          cp deps/kata-static-${KERNEL_VERSION}-amd64.tar.zst deps/vminit.tar deps/builder.tar deps/alpine.tar deps/offline-images.txt deps/usb-runtime.tar.gz "${PKG_DIR}/deps/"
           cp -R deps/docker "${PKG_DIR}/deps/docker"
           cp -R deps/console "${PKG_DIR}/deps/console"
           cp scripts/install-offline.sh "${PKG_DIR}/install-offline.sh"
