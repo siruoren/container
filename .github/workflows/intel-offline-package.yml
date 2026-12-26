@@ -205,13 +205,13 @@ jobs:
           npm --prefix gui prune --omit=dev
           NODE_VERSION="$(curl -s https://nodejs.org/dist/index.json | python3 -c 'import sys,json;print(next(r["version"] for r in json.load(sys.stdin) if r["version"].startswith("v24.")))')"
           echo "Node runtime: ${NODE_VERSION}"
-          curl -fL --retry 3 -o /tmp/node.tar.gz \
+          curl -fL --retry 3 -o "/tmp/node-${NODE_VERSION}-darwin-x64.tar.gz" \
             "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-darwin-x64.tar.gz"
           curl -fL --retry 3 -o /tmp/SHASUMS256.txt \
             "https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt"
           grep "node-${NODE_VERSION}-darwin-x64.tar.gz" /tmp/SHASUMS256.txt | (cd /tmp && shasum -a 256 -c -)
           mkdir -p deps/console
-          cp /tmp/node.tar.gz deps/console/node-darwin-x64.tar.gz
+          cp "/tmp/node-${NODE_VERSION}-darwin-x64.tar.gz" deps/console/node-darwin-x64.tar.gz
           # server.mjs 相对引用 ../tools/docker/*.mjs，按仓库布局整体打包
           tar -czf deps/console/app.tar.gz \
             --exclude 'gui/tests' \
