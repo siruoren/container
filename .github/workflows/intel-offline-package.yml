@@ -276,36 +276,15 @@ jobs:
           [ "$BAD" = "0" ] || exit 1
           echo "OK: all binaries are free of Homebrew dylib dependencies"
 
-      - name: Build USB kernel and helpers
-        run: |
-          # 用离线安装脚本在 runner 上完成运行时安装、内核导入与服务启动
-          #（占位配置会被脚本指向真实 vminit/builder 引用，避免运行时拉取
-          # 占位引用报 host cannot be empty），顺带在 CI 验证安装脚本本身。
-          PKGROOT="$(mktemp -d)"
-          mkdir -p "${PKGROOT}/deps"
-          cp bin/release/container-installer-unsigned.pkg "${PKGROOT}/"
-          cp deps/kata-static-*.tar.zst deps/vminit.tar deps/builder.tar deps/alpine.tar deps/offline-images.txt "${PKGROOT}/deps/"
-          cp -R deps/docker "${PKGROOT}/deps/docker"
-          cp -R deps/console "${PKGROOT}/deps/console"
-          cp scripts/install-offline.sh "${PKGROOT}/"
-          (cd "${PKGROOT}" && ./install-offline.sh)
-          # 按 gui/usb/build.sh 构建 USB/HID 增强内核与两端助手。
-          # runner 核数与内存有限：降低 CPU 并行度并加大构建机内存，
-          # 避免 gcc 在高内存压力下出现内部错误（ICE segfault）。
-          export CONTAINER_USB_ROOT="$PWD/deps/usb"
-          export USB_BUILD_CPUS=2
-          export USB_BUILD_MEMORY=10G
-          npm --prefix gui run build:usb
-          ls -la deps/usb deps/usb/bin
-          tar -czf deps/usb-runtime.tar.gz -C deps/usb host bzImage kernel.config bin/usb-guest
-          shasum -a 256 deps/usb-runtime.tar.gz
+      # USB/HID 组件已拆分到独立工作流 usb-package.yml：gui/usb/** 变更时
+      # 自动构建并上传到最新正式 release，不再随主离线包发布。
 
       - name: Assemble offline package
         run: |
           PKG_DIR="container-intel-offline-${RELEASE_VERSION}"
           mkdir -p "${PKG_DIR}/deps" outputs
           cp "bin/release/container-installer-unsigned.pkg" "${PKG_DIR}/"
-          cp deps/kata-static-${KERNEL_VERSION}-amd64.tar.zst deps/vminit.tar deps/builder.tar deps/alpine.tar deps/offline-images.txt deps/usb-runtime.tar.gz "${PKG_DIR}/deps/"
+          cp deps/kata-static-${KERNEL_VERSION}-amd64.tar.zst deps/vminit.tar deps/builder.tar deps/alpine.tar deps/offline-images.txt "${PKG_DIR}/deps/"
           cp -R deps/docker "${PKG_DIR}/deps/docker"
           cp -R deps/console "${PKG_DIR}/deps/console"
           cp scripts/install-offline.sh "${PKG_DIR}/install-offline.sh"

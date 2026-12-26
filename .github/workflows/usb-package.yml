@@ -1,0 +1,118 @@
+name: USB runtime package
+
+# USB/HID 增强内核与助手：usb 相关代码变更时独立打包。以主工作流发布的
+# 最新离线包（prerelease）为基础安装运行时，然后构建 USB 组件，产物上传到
+# 最新的「正式 release」（非 prerelease、非 draft）；没有正式 release 时
+# 仅保留 workflow artifact。主离线包工作流不包含 USB 组件。
+
+on:
+  push:
+    branches: [intel-macos-support]
+    paths:
+      - "gui/usb/**"
+      - ".github/workflows/usb-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: usb-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-usb:
+    name: Build USB/HID runtime
+    runs-on: macos-15-intel
+    timeout-minutes: 300
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select Xcode
+        run: |
+          # intel-macos-support 分支在 Xcode 26.3 上验证过；按新到旧挑选。
+          for app in Xcode_26.3 Xcode_26.2 Xcode_26.1.1; do
+            if [ -d "/Applications/${app}.app" ]; then
+              echo "DEVELOPER_DIR=/Applications/${app}.app/Contents/Developer" >> "$GITHUB_ENV"
+              echo "Using Xcode: ${app}"
+              /usr/bin/xcodebuild -version
+              exit 0
+            fi
+          done
+          echo "::error::No suitable Xcode (26.1.1+) found on the runner"
+          exit 1
+
+      - name: Download latest offline package
+        run: |
+          # 下载主工作流发布的最新 prerelease 分卷并合并解压，得到完整的
+          # 离线包目录（pkg + deps + 安装脚本）。
+          REL="$(curl -sf "https://api.github.com/repos/${{ github.repository }}/releases" \
+            | jq -r '[.[] | select(.draft == false and .prerelease == true)][0].tag_name // empty')"
+          if [ -z "${REL}" ]; then
+            echo "::error::没有可用的离线包 prerelease，请先运行主离线包工作流"
+            exit 1
+          fi
+          echo "Base package: ${REL}"
+          mkdir -p pkg && cd pkg
+          curl -sf "https://api.github.com/repos/${{ github.repository }}/releases/tags/${REL}" \
+            | jq -r '.assets[].browser_download_url' \
+            | grep -E '\.(zip|z[0-9]{2})$' \
+            | while read -r url; do
+                echo "Downloading $(basename "${url}")"
+                curl -fL --retry 3 -O "$url"
+              done
+          ZIP="$(ls container-intel-offline-*.zip)"
+          zip -s 0 "${ZIP}" --out full.zip
+          unzip -q full.zip
+          rm -f full.zip "${ZIP}" *.z[0-9][0-9]
+          test -f container-installer-unsigned.pkg || { echo "::error::解压后缺少安装器包"; exit 1; }
+
+      - name: Install runtime via offline installer
+        run: cd pkg/container-intel-offline-* && ./install-offline.sh
+
+      - name: Build USB kernel and helpers
+        run: |
+          # 按 gui/usb/build.sh 构建 USB/HID 增强内核与两端助手。
+          # runner 核数与内存有限：降低 CPU 并行度并加大构建机内存，
+          # 避免 gcc 在高内存压力下出现内部错误（ICE segfault）。
+          export CONTAINER_USB_ROOT="$PWD/deps/usb"
+          export USB_BUILD_CPUS=1
+          export USB_BUILD_MEMORY=10G
+          npm --prefix gui run build:usb
+          ls -la deps/usb deps/usb/bin
+          # 独立安装脚本随产物一起打包，下载后 tar -xzf && ./install-usb.sh 即可安装
+          cp scripts/install-usb.sh deps/usb/
+          chmod 755 deps/usb/install-usb.sh
+          tar -czf deps/usb-runtime.tar.gz -C deps/usb install-usb.sh host bzImage kernel.config bin/usb-guest
+          shasum -a 256 deps/usb-runtime.tar.gz
+
+      - name: Find latest stable release
+        id: stable
+        run: |
+          TAG="$(curl -sf "https://api.github.com/repos/${{ github.repository }}/releases" \
+            | jq -r '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty')"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [ -z "${TAG}" ]; then
+            echo "::warning::仓库没有正式 release（非 prerelease），USB 产物仅上传为 workflow artifact"
+          else
+            echo "Latest stable release: ${TAG}"
+          fi
+
+      - name: Upload to latest stable release
+        if: steps.stable.outputs.tag != ''
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        with:
+          # 指定既有 release 的 tag：仅为该 release 追加 USB 产物，不改动正文
+          tag_name: ${{ steps.stable.outputs.tag }}
+          # 资产名带短 SHA，避免与既有同名资产冲突
+          files: deps/usb-runtime.tar.gz
+          asset_name: usb-runtime-${{ github.sha }}.tar.gz
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: usb-runtime-${{ github.run_number }}
+          path: deps/usb-runtime.tar.gz
+          if-no-files-found: ignore
+          retention-days: 14
