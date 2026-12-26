@@ -145,20 +145,15 @@ extension ClientImage {
             return nil
         }
         let cache = MirrorProbeCache.shared
-        if let entry = await cache.entry, Date().timeIntervalSince(entry.timestamp) < Self.mirrorCacheTTL {
+        if let entry = await cache.get(), Date().timeIntervalSince(entry.timestamp) < Self.mirrorCacheTTL {
             return entry.mirror
         }
         let selected = await Self.probeMirrors(mirrors)
-        await cache.entry = selected.map { ($0, Date()) }
+        await cache.set(selected.map { ($0, Date()) })
         return selected
     }
 
     private static let mirrorCacheTTL: TimeInterval = 600
-
-    private static actor MirrorProbeCache {
-        static let shared = MirrorProbeCache()
-        var entry: (mirror: String?, timestamp: Date)?
-    }
 
     /// Rewrites a docker.io reference to go through the given mirror host,
     /// keeping the library/ normalization of the original reference.
@@ -176,7 +171,10 @@ extension ClientImage {
         await withTaskGroup(of: (Int, String)?.self) { group in
             for (index, mirror) in mirrors.enumerated() {
                 group.addTask {
-                    (index, await Self.mirrorReachable(mirror) ? mirror : nil)
+                    if await Self.mirrorReachable(mirror) {
+                        return (index, mirror)
+                    }
+                    return nil
                 }
             }
             // Prefer the mirror listed first among the reachable ones.
@@ -674,5 +672,20 @@ extension ImageDescription {
             return nil
         }
         return name
+    }
+}
+
+/// Probe 结果缓存：所有镜像站全部失败时缓存 nil，避免每次拉取重复探测。
+private actor MirrorProbeCache {
+    static let shared = MirrorProbeCache()
+    typealias Entry = (mirror: String?, timestamp: Date)
+    private var entry: Entry?
+
+    func get() -> Entry? {
+        entry
+    }
+
+    func set(_ value: Entry?) {
+        entry = value
     }
 }
