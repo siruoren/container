@@ -113,7 +113,7 @@ async function softwareInventory() {
   push('cluster-shim', 'Kubernetes cluster-shim', existsSync(shim) ? 'ok' : 'missing',
     existsSync(shim) ? '已安装' : '未安装（集群功能不可用）', 'clusters')
 
-  return { items }
+  return { items, mirrors: readRegistryMirrors() }
 }
 
 const creations = creationService()
