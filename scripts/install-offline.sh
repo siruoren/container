@@ -153,7 +153,12 @@ else
     if [ -f "${CONSOLE_TOKEN_FILE}" ]; then
         echo "检测到已有的固定令牌，保留不变（恢复随机地址请删除 ${CONSOLE_TOKEN_FILE}）。"
     else
-        echo "未设置固定令牌，控制台每次启动自动生成新地址。"
+        # 首次安装：生成随机令牌并落盘为固定令牌，之后重启地址保持不变
+        SESSION_TOKEN="$(hexdump -n 32 -v -e '1/1 "%02x"' /dev/urandom)"
+        mkdir -p "$(dirname "${CONSOLE_TOKEN_FILE}")"
+        printf '%s\n' "${SESSION_TOKEN}" > "${CONSOLE_TOKEN_FILE}"
+        chmod 600 "${CONSOLE_TOKEN_FILE}"
+        echo "已生成随机固定令牌并落盘（重启后地址保持不变）：${SESSION_TOKEN}"
     fi
 fi
 

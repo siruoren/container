@@ -66,7 +66,7 @@ container run --rm --platform linux/amd64 alpine:3.22 uname -m
 
 ### 2. 启动本机控制台
 
-离线包安装后直接运行 `container-console` 启动并自动打开浏览器；`container-console up` 后台启动（同样自动打开浏览器，日志在 `~/Library/Logs/container-console.log`），`container-console down` 停止后台服务，`container-console info` 打印完整访问地址。安装时可通过交互提示或 `--session <值>` 设置固定访问令牌（落盘 `console.token`），设置后重启地址不变；留空则每次启动随机生成。
+离线包安装后直接运行 `container-console` 启动并自动打开浏览器；`container-console up` 后台启动（同样自动打开浏览器，日志在 `~/Library/Logs/container-console.log`），`container-console down` 停止后台服务，`container-console info` 打印完整访问地址。安装时可通过交互提示或 `--session <值>` 设置固定访问令牌（落盘 `console.token`）；未设置时首次安装自动生成随机令牌并落盘，重启后地址不变，删除该文件可恢复每次随机地址。
 
 从源码构建时推荐使用 Node.js 24。首次使用时安装依赖并构建前端。
 

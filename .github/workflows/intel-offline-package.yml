@@ -324,15 +324,21 @@ jobs:
 
       - name: Generate release changelog
         run: |
-          # 相对上一个 intel-offline-* 发布 tag 的提交记录作为变更说明。
+          # 变更记录基准：最新的「正式 release」（非 prerelease、非 draft），
+          # 通过 GitHub API 获取其 tag；没有正式 release 时退回上一个
+          # intel-offline-* tag，再没有则列出最近提交。
           # 发布 tag 是轻量 tag，describe 必须带 --tags 才能识别。
-          PREV_TAG="$(git describe --tags --match='intel-offline-*' --abbrev=0 2>/dev/null || true)"
-          if [ -n "${PREV_TAG}" ]; then
-            RANGE="${PREV_TAG}..HEAD"
+          BASE_TAG="$(curl -sf "https://api.github.com/repos/${{ github.repository }}/releases?per_page=100" \
+            | jq -r '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty' || true)"
+          if [ -z "${BASE_TAG}" ]; then
+            BASE_TAG="$(git describe --tags --match='intel-offline-*' --abbrev=0 2>/dev/null || true)"
+          fi
+          if [ -n "${BASE_TAG}" ]; then
+            RANGE="${BASE_TAG}..HEAD"
             echo "变更范围：${RANGE}"
           else
             RANGE="HEAD"
-            echo "没有历史发布 tag，列出最近提交"
+            echo "没有正式 release 或历史 tag，列出最近提交"
           fi
           COMMITS="$(git log --no-decorate --oneline "${RANGE}" | head -30)"
           {
@@ -349,8 +355,8 @@ jobs:
             echo "./install-offline.sh"
             echo '```'
             echo ""
-            if [ -n "${PREV_TAG}" ]; then
-              echo "### 变更记录（${PREV_TAG} → 本次构建）"
+            if [ -n "${BASE_TAG}" ]; then
+              echo "### 变更记录（${BASE_TAG} → 本次构建）"
             else
               echo "### 变更记录"
             fi
