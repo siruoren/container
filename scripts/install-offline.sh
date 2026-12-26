@@ -295,9 +295,11 @@ if [ -f "${DEPS_DIR}/console/node-darwin-x64.tar.gz" ] && [ -f "${DEPS_DIR}/cons
 # 用法：container-console            前台启动并自动打开浏览器
 #       container-console up         后台启动并自动打开浏览器
 #       container-console down       停止后台控制台
+#       container-console info       打印当前控制台的完整访问地址
 CONSOLE_ROOT="${HOME}/.local/share/container-intel/console"
 SERVER="${CONSOLE_ROOT}/app/gui/server.mjs"
 PID_FILE="${CONSOLE_ROOT}/console.pid"
+URL_FILE="${CONSOLE_ROOT}/console.url"
 LOG_FILE="${HOME}/Library/Logs/container-console.log"
 
 export CONTAINER_CONSOLE_LAUNCH=1
@@ -307,18 +309,41 @@ case "$1" in
   up)
     if [ -f "${PID_FILE}" ] && kill -0 "$(cat "${PID_FILE}")" 2>/dev/null; then
       echo "控制台已在后台运行（PID $(cat "${PID_FILE}")）"
+      [ -f "${URL_FILE}" ] && echo "控制台地址：$(cat "${URL_FILE}")"
       exit 0
     fi
+    START_TS="$(date +%s)"
     nohup node "${SERVER}" >>"${LOG_FILE}" 2>&1 &
     echo $! >"${PID_FILE}"
-    sleep 1
+    # 等待服务写入本次启动的访问地址（最多 10 秒）
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      sleep 1
+      if [ -f "${URL_FILE}" ] && [ "$(stat -f %m "${URL_FILE}")" -ge "${START_TS}" ]; then
+        break
+      fi
+    done
     if kill -0 "$(cat "${PID_FILE}")" 2>/dev/null; then
       echo "控制台已后台启动（PID $(cat "${PID_FILE}")），日志：${LOG_FILE}"
+      if [ -f "${URL_FILE}" ]; then
+        echo "控制台地址：$(cat "${URL_FILE}")"
+      else
+        echo "访问地址尚未生成，稍后可用 container-console info 查看。"
+      fi
     else
       rm -f "${PID_FILE}"
       echo "控制台启动失败，请查看 ${LOG_FILE}"
       exit 1
     fi
+    ;;
+  info)
+    if [ ! -f "${URL_FILE}" ]; then
+      echo "尚未启动过控制台，运行 container-console up 或 container-console 后再试。"
+      exit 1
+    fi
+    if [ -f "${PID_FILE}" ] && ! kill -0 "$(cat "${PID_FILE}")" 2>/dev/null; then
+      echo "提示：控制台当前未在运行，以下为上次启动的地址。"
+    fi
+    echo "控制台地址：$(cat "${URL_FILE}")"
     ;;
   down)
     if [ -f "${PID_FILE}" ]; then

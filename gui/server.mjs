@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir, totalmem } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 import { promisify } from 'node:util'
 import { executeOperation, macOSMajorVersion, offlineStatus, runCLI } from './control.mjs'
 import { attachTerminal } from './terminal.mjs'
@@ -681,6 +681,12 @@ attachTerminal(server, host, origin)
 server.listen(port, '127.0.0.1', () => {
   const url = sessionURL(origin)
   console.log(`在浏览器打开 ${url}`)
+  // 记录本次启动的完整地址，供 container-console info/up 使用
+  const consoleUrlFile = join(homedir(), '.local/share/container-intel/console/console.url')
+  try {
+    mkdirSync(dirname(consoleUrlFile), { recursive: true })
+    writeFileSync(consoleUrlFile, url)
+  } catch {}
   // 由 container-console 启动时自动调起默认浏览器
   if (process.env.CONTAINER_CONSOLE_LAUNCH === '1' && process.platform === 'darwin') {
     import('node:child_process').then(({ spawn }) => {
