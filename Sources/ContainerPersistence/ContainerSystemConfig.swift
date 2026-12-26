@@ -314,7 +314,12 @@ final public class RegistryConfig: Codable, Sendable {
     public let mirrors: [String]
 
     private enum CodingKeys: String, CodingKey {
-        case domain, mirrors, mirror
+        case domain, mirrors
+    }
+
+    // 旧版配置使用单个 mirror 键，仅在解码时读取，不再写出。
+    private enum LegacyKeys: String, CodingKey {
+        case mirror
     }
 
     public init(domain: String = defaultDomain, mirrors: [String] = []) {
@@ -327,10 +332,16 @@ final public class RegistryConfig: Codable, Sendable {
         self.domain = try container.decodeIfPresent(String.self, forKey: .domain) ?? Self.defaultDomain
         if let configured = try container.decodeIfPresent([String].self, forKey: .mirrors) {
             self.mirrors = configured
-        } else if let legacy = try container.decodeIfPresent(String.self, forKey: .mirror) {
+        } else if let legacy = try container.decodeIfPresent(String.self, forKey: LegacyKeys.mirror) {
             self.mirrors = [legacy]
         } else {
             self.mirrors = []
         }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(domain, forKey: .domain)
+        try container.encode(mirrors, forKey: .mirrors)
     }
 }
