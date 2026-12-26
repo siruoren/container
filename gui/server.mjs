@@ -678,6 +678,18 @@ async function handleRequest(request, response) {
 /** 启动本地控制桥接服务。 */
 const server = http.createServer(handleRequest)
 attachTerminal(server, host, origin)
+// 端口已被占用说明控制台已在运行：直接提示现有地址后退出，避免崩溃堆栈
+server.on('error', error => {
+  if (error?.code === 'EADDRINUSE') {
+    let existing = ''
+    try {
+      existing = readFileSync(join(homedir(), '.local/share/container-intel/console/console.url'), 'utf8').trim()
+    } catch {}
+    console.log(`端口 ${port} 已被占用：控制台已在运行${existing ? `，地址：${existing}` : ''}。如需重启请先运行 container-console down。`)
+    process.exit(0)
+  }
+  throw error
+})
 server.listen(port, '127.0.0.1', () => {
   const url = sessionURL(origin)
   console.log(`在浏览器打开 ${url}`)

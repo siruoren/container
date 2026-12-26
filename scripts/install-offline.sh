@@ -383,14 +383,27 @@ case "$1" in
     fi
     ;;
   info)
-    if [ ! -f "${URL_FILE}" ]; then
-      echo "尚未启动过控制台，运行 container-console up 或 container-console 后再试。"
-      exit 1
+    # 纯状态查询：只读取 PID 文件、地址文件与端口，不执行任何服务操作
+    RUNNING=no
+    if [ -f "${PID_FILE}" ]; then
+      PID="$(cat "${PID_FILE}")"
+      if kill -0 "${PID}" 2>/dev/null; then
+        RUNNING=yes
+        echo "控制台状态：运行中（PID ${PID}）"
+      fi
     fi
-    if [ -f "${PID_FILE}" ] && ! kill -0 "$(cat "${PID_FILE}")" 2>/dev/null; then
-      echo "提示：控制台当前未在运行，以下为上次启动的地址。"
+    if [ "${RUNNING}" != yes ]; then
+      if command -v nc >/dev/null 2>&1 && nc -z 127.0.0.1 4173 >/dev/null 2>&1; then
+        echo "控制台状态：端口 4173 有服务在监听（非本启动器管理）"
+      else
+        echo "控制台状态：未运行"
+      fi
     fi
-    echo "控制台地址：$(cat "${URL_FILE}")"
+    if [ -f "${URL_FILE}" ]; then
+      echo "访问地址：$(cat "${URL_FILE}")"
+    fi
+    echo "日志文件：${LOG_FILE}"
+    echo "PID 文件：${PID_FILE}"
     ;;
   down)
     if [ -f "${PID_FILE}" ]; then
