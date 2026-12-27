@@ -173,27 +173,39 @@ jobs:
           tar -czf deps/usb-runtime.tar.gz -C deps/usb install-usb.sh host bzImage kernel.config bin/usb-guest
           shasum -a 256 deps/usb-runtime.tar.gz
 
-      - name: Find latest stable release
-        id: stable
-        run: |
-          TAG="$(curl -sf "https://api.github.com/repos/${{ github.repository }}/releases" \
-            | jq -r '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty')"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          if [ -z "${TAG}" ]; then
-            echo "::warning::仓库没有正式 release（非 prerelease），USB 产物仅上传为 workflow artifact"
-          else
-            echo "Latest stable release: ${TAG}"
-          fi
-
-      - name: Upload to latest stable release
-        if: steps.stable.outputs.tag != ''
+      - name: Create USB release
+        # 使用 RELEASE_TOKEN（fine-grained PAT）：与主工作流发布方式一致，
+        # 仓库 Actions 权限只读时 GITHUB_TOKEN 会 403，改用 PAT 绕开。
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
-          # 指定既有 release 的 tag：仅为该 release 追加 USB 产物，不改动正文
-          tag_name: ${{ steps.stable.outputs.tag }}
-          # 资产名带短 SHA，避免与既有同名资产冲突
+          token: ${{ secrets.RELEASE_TOKEN }}
+          # 必须显式指定 target_commitish：该参数默认指向「仓库默认分支」，
+          # 而这里构建的是 intel-macos-support 分支的提交。
+          tag_name: usb-runtime-r${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: USB/HID 增强运行时 r${{ github.run_number }}
+          body: |
+            ## USB/HID 增强运行时（build ${{ github.run_number }}）
+
+            由 `intel-macos-support` 分支的 USB 独立工作流构建，提交：`${{ github.sha }}`。
+
+            ### 安装
+
+            ```sh
+            tar -xzf usb-runtime.tar.gz
+            sh install-usb.sh
+            ```
+
+            增强内核 6.18.56-container-usb-hid 与 host/usb-guest 助手安装到
+            `~/.local/share/container-intel/usb`；新建虚拟机时控制台自动选用。
+            实验功能，仅 Intel（x86_64）Mac。
           files: deps/usb-runtime.tar.gz
-          asset_name: usb-runtime-${{ github.sha }}.tar.gz
+          preserve_order: true
+          draft: false
+          # prerelease 标记保证主离线包的 changelog 基准（最新正式 release）
+          # 始终指向主包的 intel-offline-* 版本，不受本 release 干扰
+          prerelease: true
+          fail_on_unmatched_files: true
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
