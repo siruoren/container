@@ -14,6 +14,14 @@
 #
 # 用法：./install-offline.sh
 # 退出码非 0 表示安装失败。
+#
+# 全量重装语义：除下列用户级配置外，所有组件与配置一律覆盖重装：
+#   - 控制台固定令牌 console.token（已存在则保留，--session 传入时更新）
+#   - 本次未选择镜像加速时保留已有 [registry] 配置（选择了则以本次为准）
+#   - 用户自装的 CLI 插件目录（无 .container-intel-plugin 标记的跳过不覆盖）
+#   - 用户的容器 / 镜像 / 存储卷数据与开机自启动设置
+# 脚本托管的 [vminit]/[build] 镜像配置、离线镜像、Docker 工具链与 context、
+# CLI 插件、Web 控制台及内核每次安装都会强制重装。
 
 set -euo pipefail
 
@@ -190,6 +198,9 @@ BUILDER_TAG="${BUILDER_TAG:-0.13.3-multiarch.1}"
 echo "vminit  → ${VINIT_REF}:${VINIT_TAG}"
 echo "builder → ${BUILDER_REF}:${BUILDER_TAG}"
 
+step "0/8 停止运行中的 container 服务（全量重装准备）"
+container system stop >/dev/null 2>&1 || true
+
 step "1/8 安装 container（安装到 /usr/local，需要管理员密码）"
 sudo installer -pkg "${PKG_FILE}" -target /
 # 解压得到的文件可能带有隔离标记，移除后避免 Gatekeeper 限制
@@ -205,19 +216,25 @@ mkdir -p "$(dirname "${CONFIG_FILE}")"
 VINIT_IMAGE="${VINIT_REF}:${VINIT_TAG}"
 BUILDER_IMAGE="${BUILDER_REF}:${BUILDER_TAG}"
 
-step "2/8 写入占位镜像配置并启动 container 服务"
-if [ -f "${CONFIG_FILE}" ] && grep -Eq '^\s*\[(vminit|build)\]' "${CONFIG_FILE}"; then
-    if grep -Eq "image\s*=\s*\"(${VINIT_GUARD}|${BUILDER_GUARD})\"" "${CONFIG_FILE}"; then
-        echo "检测到上次未完成的安装（占位配置仍在），继续执行。"
-    elif container image inspect "${VINIT_IMAGE}" >/dev/null 2>&1 &&
-        container image inspect "${BUILDER_IMAGE}" >/dev/null 2>&1; then
-        echo "检测到离线镜像已导入，跳过占位配置。"
-    else
-        fail "${CONFIG_FILE} 已包含 [vminit] 或 [build] 配置且离线镜像尚未导入。
-        为避免覆盖你的配置，请手动删除这两段后重新运行本脚本。"
+step "2/8 重置镜像配置并启动 container 服务"
+# [vminit]/[build] 由本脚本托管：每次安装先移除旧段再写入占位引用，
+# 保证第 4 步的离线镜像强制重新导入；文件中的其他段（用户自定义配置、
+# [registry] 等）保持不动。
+if [ -f "${CONFIG_FILE}" ]; then
+    TMP_CONFIG="$(mktemp)"
+    awk '
+        /^[ \t]*\[vminit\]/ || /^[ \t]*\[build\]/ { skip = 1; next }
+        skip && /^[ \t]*\[/ { skip = 0 }
+        skip { next }
+        { print }
+    ' "${CONFIG_FILE}" > "${TMP_CONFIG}"
+    if ! cmp -s "${CONFIG_FILE}" "${TMP_CONFIG}"; then
+        echo "已移除旧的 [vminit]/[build] 配置，重新写入占位引用。"
     fi
-else
-    cat >> "${CONFIG_FILE}" <<EOF
+    cat "${TMP_CONFIG}" > "${CONFIG_FILE}"
+    rm -f "${TMP_CONFIG}"
+fi
+cat >> "${CONFIG_FILE}" <<EOF
 
 [vminit]
 image = "${VINIT_GUARD}"
@@ -225,8 +242,7 @@ image = "${VINIT_GUARD}"
 [build]
 image = "${BUILDER_GUARD}"
 EOF
-    echo "已写入占位镜像配置。"
-fi
+echo "已写入占位镜像配置。"
 
 # 首次启动无内核，用 "n" 应答联网下载提示；随后内核从本地离线包安装。
 echo n | container system start --timeout 120
@@ -238,21 +254,28 @@ container system kernel set --force \
     --tar "${DEPS_DIR}/${KERNEL_TARBALL}" \
     --binary "${KERNEL_BINARY_PATH}"
 
-step "4/8 导入离线镜像（vminit / builder / alpine）"
-load_if_missing() {
+step "4/8 强制重新导入离线镜像（vminit / builder / alpine）"
+# 全量重装：先删除全部候选引用（忽略不存在的），再无条件导入覆盖。
+load_image() {
     local archive="$1"
     shift
+    local ref
     for ref in "$@"; do
-        if container image inspect "${ref}" >/dev/null 2>&1; then
-            echo "镜像 ${ref} 已存在，跳过导入 ${archive}"
-            return
-        fi
+        container image rm "${ref}" >/dev/null 2>&1 || true
     done
-    container image load -i "${DEPS_DIR}/${archive}"
+    if ! container image load -i "${DEPS_DIR}/${archive}"; then
+        for ref in "$@"; do
+            if container image inspect "${ref}" >/dev/null 2>&1; then
+                echo "⚠️  导入 ${archive} 报错但镜像已存在，继续：${ref}"
+                return 0
+            fi
+        done
+        fail "导入 ${archive} 失败"
+    fi
 }
-load_if_missing "vminit.tar" "${VINIT_IMAGE}"
-load_if_missing "builder.tar" "${BUILDER_IMAGE}"
-load_if_missing "alpine.tar" "alpine:3.22" "docker.io/library/alpine:3.22"
+load_image "vminit.tar" "${VINIT_IMAGE}"
+load_image "builder.tar" "${BUILDER_IMAGE}"
+load_image "alpine.tar" "alpine:3.22" "docker.io/library/alpine:3.22"
 
 step "5/8 安装 Docker 工具链与插件（docker CLI / compose / buildx / ps）"
 # 与 tools/docker/install-client.sh 同款布局：官方客户端装在用户目录的
@@ -276,13 +299,15 @@ cp "${DOCKER_CLIENT}/bin/docker" "${DOCKER_CLIENT}/bin/docker-compose"
 chmod 700 "${DOCKER_CLIENT}/bin/docker" "${DOCKER_CLIENT}/bin/docker-compose"
 # 预创建 container-intel docker context（endpoint 与 tools/docker/engine.mjs
 # 一致），未启动控制台时 docker/compose/buildx 也能直接使用；引擎启动时会
-# 按 host 校验并保持一致。
-if ! "${DOCKER_CLIENT}/bin/docker" context inspect container-intel >/dev/null 2>&1; then
-    "${DOCKER_CLIENT}/bin/docker" context create container-intel \
-        --description "Apple container on macOS" \
-        --docker "host=unix://${HOME}/.local/share/container-intel/docker/native.sock" \
-        && echo "已创建 docker context: container-intel"
+# 按 host 校验并保持一致。全量重装：先删除旧 context 再重建（其他 context 不动）。
+if "${DOCKER_CLIENT}/bin/docker" context inspect container-intel >/dev/null 2>&1; then
+    "${DOCKER_CLIENT}/bin/docker" context rm -f container-intel >/dev/null 2>&1 || true
+    echo "已移除旧的 docker context: container-intel（将重建）。"
 fi
+"${DOCKER_CLIENT}/bin/docker" context create container-intel \
+    --description "Apple container on macOS" \
+    --docker "host=unix://${HOME}/.local/share/container-intel/docker/native.sock" \
+    && echo "已创建 docker context: container-intel"
 "${DOCKER_CLIENT}/bin/docker" --version
 "${DOCKER_CLIENT}/bin/docker" compose version
 "${DOCKER_CLIENT}/bin/docker" buildx version
@@ -319,6 +344,16 @@ echo "运行 container-console 启动控制台后即可使用 docker --context c
 step "6/8 安装 Web 控制台（内置 Node 运行时，资源监控等页面离线可用）"
 CONSOLE_ROOT="${HOME}/.local/share/container-intel/console"
 if [ -f "${DEPS_DIR}/console/node-darwin-x64.tar.gz" ] && [ -f "${DEPS_DIR}/console/app.tar.gz" ]; then
+    # 全量重装：先停止运行中的控制台进程（console.token 等用户配置保留）
+    if [ -f "${CONSOLE_ROOT}/console.pid" ]; then
+        OLD_PID="$(cat "${CONSOLE_ROOT}/console.pid" 2>/dev/null || true)"
+        if [ -n "${OLD_PID}" ] && kill -0 "${OLD_PID}" 2>/dev/null; then
+            kill "${OLD_PID}" 2>/dev/null || true
+            echo "已停止运行中的控制台（PID ${OLD_PID}）"
+        fi
+        rm -f "${CONSOLE_ROOT}/console.pid"
+    fi
+    pkill -f "${CONSOLE_ROOT}/app/gui/server.mjs" 2>/dev/null || true
     rm -rf "${CONSOLE_ROOT}/node" "${CONSOLE_ROOT}/app"
     mkdir -p "${CONSOLE_ROOT}/node" "${CONSOLE_ROOT}/app"
     tar -xzf "${DEPS_DIR}/console/node-darwin-x64.tar.gz" -C "${CONSOLE_ROOT}/node" --strip-components 1
@@ -432,21 +467,29 @@ if [ -f "${CONFIG_FILE}" ] && grep -Eq "image\s*=\s*\"(${VINIT_GUARD}|${BUILDER_
 fi
 
 if [ "${#MIRRORS[@]}" -gt 0 ]; then
-    if grep -Eq '^\s*\[registry\]' "${CONFIG_FILE}" 2>/dev/null; then
-        echo "⚠️  ${CONFIG_FILE} 已包含 [registry] 配置，跳过镜像加速写入。"
-    else
-        TOML_LIST=""
-        for m in "${MIRRORS[@]}"; do
-            [ -n "${TOML_LIST}" ] && TOML_LIST+=", "
-            TOML_LIST+="\"${m}\""
-        done
-        cat >> "${CONFIG_FILE}" <<EOF
+    # 本次安装选择了镜像加速：移除脚本托管的旧 [registry] 段，以本次选择为准。
+    TMP_CONFIG="$(mktemp)"
+    awk '
+        /^[ \t]*\[registry\]/ { skip = 1; next }
+        skip && /^[ \t]*\[/ { skip = 0 }
+        skip { next }
+        { print }
+    ' "${CONFIG_FILE}" > "${TMP_CONFIG}"
+    cat "${TMP_CONFIG}" > "${CONFIG_FILE}"
+    rm -f "${TMP_CONFIG}"
+    TOML_LIST=""
+    for m in "${MIRRORS[@]}"; do
+        [ -n "${TOML_LIST}" ] && TOML_LIST+=", "
+        TOML_LIST+="\"${m}\""
+    done
+    cat >> "${CONFIG_FILE}" <<EOF
 
 [registry]
 mirrors = [${TOML_LIST}]
 EOF
-        echo "已配置镜像加速：docker.io 拉取时自动探测并使用第一个可连通的地址。"
-    fi
+    echo "已配置镜像加速：docker.io 拉取时自动探测并使用第一个可连通的地址。"
+elif grep -Eq '^\s*\[registry\]' "${CONFIG_FILE}" 2>/dev/null; then
+    echo "本次未选择镜像加速，保留已有的 [registry] 配置。"
 fi
 
 container system stop || true

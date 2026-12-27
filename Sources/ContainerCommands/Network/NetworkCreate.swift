@@ -63,6 +63,14 @@ extension Application {
         public init() {}
 
         public func run() async throws {
+            // 创建自定义网络依赖 macOS 26 的 ReservedVmnetNetwork（服务端该 XPC
+            // 路由同样只在 macOS 26 注册），低版本上给出明确提示而不是路由错误。
+            guard #available(macOS 26, *) else {
+                throw ContainerizationError(
+                    .unsupported,
+                    message: "creating custom networks requires macOS 26 or newer; the default network is available with `container network ls`"
+                )
+            }
             let parsedLabels = try ResourceLabels(Utility.parseKeyValuePairs(labels))
             let parsedOptions = Utility.parseKeyValuePairs(options)
             let mode: NetworkMode = hostOnly ? .hostOnly : .nat

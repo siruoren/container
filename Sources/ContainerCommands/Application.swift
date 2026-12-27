@@ -161,12 +161,8 @@ public struct Application: AsyncLoggableCommand {
     }
 
     private static func otherCommands() -> [any ParsableCommand.Type] {
-        guard #available(macOS 26, *) else {
-            return [
-                SystemCommand.self
-            ]
-        }
-
+        // network 子命令本身在 macOS 15 可用（ls/inspect/delete/prune），仅 create
+        // 需要 macOS 26 的 ReservedVmnetNetwork；在 NetworkCreate.run 中单独提示。
         return [
             NetworkCommand.self,
             SystemCommand.self,
