@@ -7,7 +7,7 @@ name: USB runtime package
 
 on:
   push:
-    branches: [intel-macos-support]
+    branches: [intel-macos-supportx]
     paths:
       - "gui/usb/**"
       - ".github/workflows/usb-package.yml"
