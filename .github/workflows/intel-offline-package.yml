@@ -307,15 +307,22 @@ jobs:
           if-no-files-found: error
 
       - name: Generate release changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          # 变更记录基准：最新的「正式 release」（非 prerelease、非 draft），
-          # 通过 GitHub API 获取其 tag；没有正式 release 时退回上一个
-          # intel-offline-* tag，再没有则列出最近提交。
-          # 发布 tag 是轻量 tag，describe 必须带 --tags 才能识别。
-          BASE_TAG="$(curl -sf "https://api.github.com/repos/${{ github.repository }}/releases?per_page=100" \
-            | jq -r '[.[] | select(.draft == false and .prerelease == false)][0].tag_name // empty' || true)"
+          # 变更记录基准：最新「正式 release」（非 prerelease、非 draft）对应的
+          # tag。gh api 携带 GITHUB_TOKEN 认证，避免匿名 curl 的速率限制；
+          # releases 按创建时间倒序返回，取第一个正式 release 的 tag。重跑
+          # 构建同一版本时排除本次要发布的 tag，取下一个基准。没有正式
+          # release 时回退到按创建时间最近的 intel-offline-* tag（不依赖
+          # git describe 的可达性判断），再没有则列出最近提交。
+          PUBLISH_TAG="intel-offline-${RELEASE_VERSION}"
+          BASE_TAG="$(gh api "repos/${{ github.repository }}/releases?per_page=100" \
+            --jq '[.[] | select(.draft == false and .prerelease == false and .tag_name != "'"${PUBLISH_TAG}"'")][0].tag_name' 2>/dev/null || true)"
           if [ -z "${BASE_TAG}" ]; then
-            BASE_TAG="$(git describe --tags --match='intel-offline-*' --abbrev=0 2>/dev/null || true)"
+            BASE_TAG="$(git for-each-ref --sort=-creatordate \
+              --format='%(refname:short)' 'refs/tags/intel-offline-*' \
+              | grep -v "^${PUBLISH_TAG}\$" | head -n 1 || true)"
           fi
           if [ -n "${BASE_TAG}" ]; then
             RANGE="${BASE_TAG}..HEAD"
